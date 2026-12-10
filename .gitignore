@@ -1,0 +1,6 @@
+.DS_Store
+.env
+.env.local
+website/node_modules
+website/dist
+website/tsconfig.tsbuildinfo

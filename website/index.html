@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Agent Hub · 开源云端智能体沙箱控制面</title>
+    <meta
+      name="description"
+      content="Agent Hub 是基于 Rust (Axum) 与 React 纯静态控制台构建的开源云端智能体沙箱控制面，支持 OpenKruise WarmPool 毫秒认领、双轨调度与零信任隔离。"
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("agent_hub_site_theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

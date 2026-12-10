@@ -1,0 +1,175 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   Agent Hub Official Website · Cohesive 90/8/2 Graphite Dark & Crisp Light
+   ============================================================================ */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --site-bg: #0c0d10;
+  --site-surface: #121418;
+  --site-surface-2: #181a20;
+  --site-surface-hover: #20232b;
+  --site-header: rgba(12, 13, 16, 0.84);
+  --site-border: rgba(255, 255, 255, 0.08);
+  --site-border-strong: rgba(255, 255, 255, 0.14);
+  --site-card-top: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --site-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+
+  --site-text: #eef0f4;
+  --site-text-2: #9ba3b0;
+  --site-text-3: #666e7c;
+
+  --site-brand: #3b66f5;
+  --site-brand-hover: #4e75f7;
+  --site-brand-fg: #ffffff;
+  --site-logo-bg: #eef0f4;
+  --site-logo-fg: #0c0d10;
+
+  --site-ok: #2ca66e;
+  --site-err: #d85a5a;
+  --site-code-bg: #090a0d;
+  --site-code-fg: #cbd5e1;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --site-bg: #f7f8fa;
+  --site-surface: #ffffff;
+  --site-surface-2: #f2f4f7;
+  --site-surface-hover: #e9ecf2;
+  --site-header: rgba(247, 248, 250, 0.86);
+  --site-border: #e5e7ec;
+  --site-border-strong: #d2d6df;
+  --site-card-top: none;
+  --site-shadow: 0 20px 52px rgba(16, 24, 40, 0.08);
+
+  --site-text: #111318;
+  --site-text-2: #4e5665;
+  --site-text-3: #838b99;
+
+  --site-brand: #2554d9;
+  --site-brand-hover: #1e46bc;
+  --site-brand-fg: #ffffff;
+  --site-logo-bg: #111318;
+  --site-logo-fg: #ffffff;
+
+  --site-ok: #1b8a5a;
+  --site-err: #c93b3b;
+  --site-code-bg: #f3f4f7;
+  --site-code-fg: #1f2937;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--site-bg);
+  color: var(--site-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.site-mono {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .site-card {
+    background: var(--site-surface);
+    border: 1px solid var(--site-border);
+    border-radius: 12px;
+    box-shadow: var(--site-card-top);
+  }
+
+  .site-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid var(--site-border-strong);
+    background: var(--site-surface);
+    color: var(--site-text);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+  .site-btn:hover {
+    background: var(--site-surface-hover);
+  }
+
+  .site-btn-primary {
+    border-color: var(--site-brand);
+    background: var(--site-brand);
+    color: var(--site-brand-fg);
+  }
+  .site-btn-primary:hover {
+    background: var(--site-brand-hover);
+    border-color: var(--site-brand-hover);
+  }
+
+  .site-btn-sm {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+
+  .site-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--site-border);
+    background: var(--site-surface-2);
+    color: var(--site-text-2);
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .site-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--site-surface-2);
+    border: 1px solid var(--site-border);
+    gap: 2px;
+  }
+  .site-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--site-text-2);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .site-seg-btn:hover {
+    color: var(--site-text);
+  }
+  .site-seg-btn.active {
+    background: var(--site-surface);
+    color: var(--site-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+}

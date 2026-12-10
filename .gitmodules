@@ -1,0 +1,6 @@
+[submodule "hub-server"]
+	path = hub-server
+	url = https://github.com/Xeonice/hub-server.git
+[submodule "hub-console"]
+	path = hub-console
+	url = https://github.com/Xeonice/hub-console.git

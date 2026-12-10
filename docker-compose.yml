@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: agent_platform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agent_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ${WORKSPACE_S3_ACCESS_KEY:-minioadmin}
+      RUSTFS_SECRET_KEY: ${WORKSPACE_S3_SECRET_KEY:-minioadmin}
+      RUSTFS_VOLUMES: /data
+    volumes:
+      - s3_data:/data
+    ports:
+      - "9000:9000"
+
+  hub-server:
+    build:
+      context: ./hub-server
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3100
+      STORE_MODE: postgres
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/agent_platform
+      HUB_PUBLIC_URL: ${HUB_PUBLIC_URL:-http://127.0.0.1:3100}
+      HUB_INTERNAL_URL: http://hub-server:3100
+      E2B_MANAGER_URL: ${E2B_MANAGER_URL:-http://host.docker.internal:18080}
+      E2B_GATEWAY_URL: ${E2B_GATEWAY_URL:-http://host.docker.internal:17788}
+      E2B_API_KEY: ${E2B_API_KEY:-change-me}
+      E2B_DEFAULT_TEMPLATE: ${E2B_DEFAULT_TEMPLATE:-dsh-base}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-in-production-min-32-chars-secret}
+      AUTH_DEV_TOKEN: ${AUTH_DEV_TOKEN:-dev-user-token}
+      DEFAULT_SCHEDULING_POLICY: ${DEFAULT_SCHEDULING_POLICY:-busy_fork}
+      WORKSPACE_STORAGE_MODE: s3
+      WORKSPACE_S3_ENDPOINT: http://rustfs:9000
+      WORKSPACE_S3_REGION: us-east-1
+      WORKSPACE_S3_BUCKET: agent-workspaces
+      WORKSPACE_S3_ACCESS_KEY: ${WORKSPACE_S3_ACCESS_KEY:-minioadmin}
+      WORKSPACE_S3_SECRET_KEY: ${WORKSPACE_S3_SECRET_KEY:-minioadmin}
+      WORKSPACE_S3_FORCE_PATH_STYLE: "true"
+      AGENT_GATEWAY_INTERNAL_URL: ${AGENT_GATEWAY_INTERNAL_URL:-}
+      AGENT_GATEWAY_PUBLIC_URL: ${AGENT_GATEWAY_PUBLIC_URL:-}
+      AGENT_GATEWAY_UI_PUBLIC_URL: ${AGENT_GATEWAY_UI_PUBLIC_URL:-}
+    ports:
+      - "3100:3100"
+
+  hub-console:
+    build:
+      context: ./hub-console
+      dockerfile: Dockerfile
+    depends_on:
+      - hub-server
+    environment:
+      HUB_UPSTREAM: http://hub-server:3100
+    ports:
+      - "3200:80"
+
+volumes:
+  pg_data:
+  s3_data:
