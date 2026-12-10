@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Activity,
   ArrowRight,
   ArrowUpRight,
   Box,
@@ -8,7 +9,6 @@ import {
   Cpu,
   Database,
   GitFork,
-  Globe,
   Layers,
   Moon,
   ShieldCheck,
@@ -19,6 +19,7 @@ import {
 import { ArchitectureDiagram } from "./components/ArchitectureDiagram";
 
 type ThemeMode = "dark" | "light";
+type PreviewTab = "overview" | "telemetry" | "models";
 type QuickTab = "submodules" | "compose" | "dev";
 
 const LS_THEME = "agent_hub_site_theme";
@@ -28,6 +29,30 @@ const REPOS = {
   server: "https://github.com/Xeonice/hub-server",
   console: "https://github.com/Xeonice/hub-console",
   gatewayPlugin: "https://github.com/Xeonice/dsh-plugin-agent-gateway",
+};
+
+const PREVIEW_TABS: Record<
+  PreviewTab,
+  { label: string; dark: string; light: string; caption: string }
+> = {
+  overview: {
+    label: "总览",
+    dark: "screenshots/console-dark.png",
+    light: "screenshots/console-light.png",
+    caption: "3 聚焦 KPI · 顶部告警胶囊 · 活跃沙箱实时 CPU/内存",
+  },
+  telemetry: {
+    label: "三层可观测性",
+    dark: "screenshots/telemetry-dark.png",
+    light: "screenshots/telemetry-light.png",
+    caption: "L1 沙箱 SLO / L2 容器与 PVC / L3 GenAI · 原生 SVG 图表",
+  },
+  models: {
+    label: "模型网关",
+    dark: "screenshots/models-dark.png",
+    light: "screenshots/models-light.png",
+    caption: "纯独立 Agent Gateway 模型池 · TTFT/TPOT/成本 · 零内置 Vault",
+  },
 };
 
 const QUICK_COMMANDS: Record<QuickTab, { label: string; desc: string; code: string }> = {
@@ -64,6 +89,7 @@ function loadInitialTheme(): ThemeMode {
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("overview");
   const [quickTab, setQuickTab] = useState<QuickTab>("submodules");
   const [copied, setCopied] = useState(false);
 
@@ -73,8 +99,8 @@ export function App() {
   }, [theme]);
 
   const base = import.meta.env.BASE_URL;
-  const screenshotSrc =
-    theme === "dark" ? `${base}screenshots/console-dark.png` : `${base}screenshots/console-light.png`;
+  const activePreview = PREVIEW_TABS[previewTab];
+  const screenshotSrc = `${base}${theme === "dark" ? activePreview.dark : activePreview.light}`;
 
   const handleCopy = async () => {
     try {
@@ -95,27 +121,27 @@ export function App() {
     {
       icon: Zap,
       title: "毫秒暖池与过期自愈",
-      desc: "原生对接 OpenKruise SandboxSet WarmPool，认领延迟约 18ms；单飞唤醒锁与 TTL 过期自动重领恢复，彻底消除并发唤醒抖动。",
+      desc: "原生对接 OpenKruise SandboxSet WarmPool，认领 P95 约 36ms；单飞唤醒锁与 TTL 过期自动重领恢复，透明代理 HTTP 与 WS Mux 通道。",
+    },
+    {
+      icon: Activity,
+      title: "L1–L3 三层可观测与告警",
+      desc: "Rust 控制面聚合 Prometheus、Kubelet 与 KSM 指标，内置原生 SVG 趋势图、16 条告警规则与 8 探针抽屉，并一键衔接 Grafana 深度排障。",
     },
     {
       icon: ShieldCheck,
       title: "零信任东西向隔离",
-      desc: "Default-Deny NetworkPolicy / 阿里云 ACS TrafficPolicy 严格禁止沙箱横向互访；上游 API Key 永不落盘至沙箱内部。",
+      desc: "Default-Deny NetworkPolicy / 阿里云 ACS TrafficPolicy 严格禁止沙箱横向互访；沙箱仅持有短时效签名 JWT，无内网横向穿透风险。",
     },
     {
       icon: Cpu,
-      title: "独立模型网关协同",
-      desc: "无缝衔接独立 Agent Gateway（LLM / MCP / A2A），支持一键同步云端模型目录与 Hub AES-256-GCM 兜底密钥托管。",
+      title: "纯独立模型网关协同",
+      desc: "所有上游模型 API Key 与路由统一由独立 Agent Gateway（LLM / MCP / A2A）托管，Hub 与沙箱零内置 Vault、零明文密钥，实时统计 TTFT / TPOT 与美元成本。",
     },
     {
       icon: Database,
       title: "S3 / RustFS / OSS 快照",
-      desc: "Rust 原生 AWS SigV4 零 SDK 对象存储客户端；单机开发用 RustFS，生产直接切阿里云 OSS，无需修改一行代码。",
-    },
-    {
-      icon: Globe,
-      title: "全双工 HTTP & WS 代理",
-      desc: "通过 tokio-tungstenite 透明代理沙箱 Web 界面与 remote.mux 复用通道，自动完成安全 Cookie 交换与路由重写。",
+      desc: "Rust 原生 AWS SigV4 零 SDK 对象存储客户端，实时监测 PVC 磁盘 / Inode 水位与快照 SLO；单机用 RustFS，生产无缝切阿里云 OSS。",
     },
   ];
 
@@ -207,21 +233,28 @@ export function App() {
       {/* Hero Section */}
       <section className="mx-auto max-w-6xl px-6 pb-16 pt-16 sm:pt-20">
         <div className="mx-auto max-w-3xl text-center">
-          <div className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs" style={{ background: "var(--site-surface)", border: "1px solid var(--site-border)", color: "var(--site-text-2)" }}>
+          <div
+            className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs"
+            style={{
+              background: "var(--site-surface)",
+              border: "1px solid var(--site-border)",
+              color: "var(--site-text-2)",
+            }}
+          >
             <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--site-ok)" }} />
-            <span className="site-mono">GPL-3.0 Open Source</span>
+            <span className="site-mono">v2.4 · GPL-3.0</span>
             <span style={{ color: "var(--site-text-3)" }}>·</span>
-            <span>Rust 控制面 + React 纯静态控制台</span>
+            <span>Rust 控制面 + 原生 SVG 三层可观测控制台</span>
           </div>
 
           <h1 className="mt-6 text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.15]">
             云端智能体沙箱控制面，
             <br />
-            毫秒认领与零信任隔离
+            毫秒认领、零信任隔离与全栈可观测
           </h1>
 
           <p className="mx-auto mt-5 max-w-2xl text-[15px] leading-relaxed" style={{ color: "var(--site-text-2)" }}>
-            Agent Hub 将 Rust 高性能编排控制面（<code className="site-mono text-[13.5px]">hub-server</code>）与零 Node BFF 纯静态管理台（<code className="site-mono text-[13.5px]">hub-console</code>）彻底解耦，面向 OpenKruise / E2B 沙箱池提供双轨调度、S3/OSS 工作区持久化与实时可观测能力。
+            Agent Hub 将 Rust 高性能编排控制面（<code className="site-mono text-[13.5px]">hub-server</code>）与零 Node BFF 纯静态管理台（<code className="site-mono text-[13.5px]">hub-console</code>）彻底解耦，面向 OpenKruise / E2B 沙箱池提供双轨调度、纯独立 Agent Gateway 零密钥协同、S3/OSS 持久化与 L1–L3 实时遥测。
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -236,7 +269,7 @@ export function App() {
           </div>
         </div>
 
-        {/* Real Live Hub Console Screenshot Frame */}
+        {/* Real Live Hub Console v2.4 Multi-View Screenshot Frame */}
         <div className="mt-12">
           <div
             className="overflow-hidden rounded-xl"
@@ -247,20 +280,38 @@ export function App() {
             }}
           >
             <div
-              className="flex items-center justify-between px-4 py-2.5 text-xs"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
               style={{ borderBottom: "1px solid var(--site-border)", color: "var(--site-text-3)" }}
             >
-              <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
-                <span className="site-mono ml-2">Hub Console v2.3 · 实机界面（随顶部深浅色实时切换）</span>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--site-border-strong)" }} />
+                </div>
+                <span className="site-mono ml-1 hidden md:inline">
+                  Hub Console v2.4 · {activePreview.caption}
+                </span>
               </div>
-              <span className="site-mono hidden sm:inline">Nginx SPA → Rust Axum</span>
+
+              <div className="site-seg" role="tablist" aria-label="控制台实机视图切换">
+                {(Object.keys(PREVIEW_TABS) as PreviewTab[]).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={previewTab === k}
+                    onClick={() => setPreviewTab(k)}
+                    className={`site-seg-btn ${previewTab === k ? "active" : ""}`}
+                  >
+                    {PREVIEW_TABS[k].label}
+                  </button>
+                ))}
+              </div>
             </div>
             <img
               src={screenshotSrc}
-              alt="Agent Hub Console 实机界面预览"
+              alt={`Agent Hub Console v2.4 ${activePreview.label} 实机界面预览`}
               className="block h-auto w-full"
             />
           </div>
@@ -269,10 +320,10 @@ export function App() {
         {/* Benchmark Proof Strip */}
         <div className="mt-10 grid grid-cols-2 gap-4 md:grid-cols-4">
           {[
-            { num: "~10 MiB", label: "Rust 控制面常驻内存", sub: "3 线程零 GC 抖动" },
-            { num: "~18 ms", label: "WarmPool 平均认领", sub: "OpenKruise SandboxSet" },
-            { num: "37 MiB", label: "生产控制面镜像", sub: "较 Node 镜像缩减 58%" },
-            { num: "0 BFF", label: "纯静态 Nginx 控制台", sub: "前后端 100% 物理分离" },
+            { num: "~14 MiB", label: "Rust 控制面常驻内存", sub: "含 Prometheus 聚合零 GC" },
+            { num: "~36 ms", label: "WarmPool P95 认领", sub: "OpenKruise SandboxSet" },
+            { num: "95 kB", label: "原生 SVG 控制台 gzip", sub: "零重型图表库 · 零 Node BFF" },
+            { num: "16 / 8", label: "告警规则与采集探针", sub: "L1 沙箱 · L2 容器 · L3 GenAI" },
           ].map((stat) => (
             <div key={stat.label} className="site-card px-5 py-4">
               <div className="site-mono text-2xl font-semibold tracking-tight">{stat.num}</div>
@@ -298,7 +349,7 @@ export function App() {
             </div>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight">为生产级智能体编排打磨的核心能力</h2>
             <p className="mt-2 text-sm" style={{ color: "var(--site-text-2)" }}>
-              去掉复杂胶水层，将调度、隔离、快照与代理收敛到极简而稳固的 Rust 控制面。
+              去掉冗余胶水层与重复密钥库，将调度、隔离、快照与三层可观测收敛到极简而稳固的 Rust 控制面。
             </p>
           </div>
 
@@ -339,9 +390,9 @@ export function App() {
             <div className="site-mono text-xs uppercase tracking-wider" style={{ color: "var(--site-text-3)" }}>
               Architecture
             </div>
-            <h2 className="mt-2 text-2xl font-semibold tracking-tight">前后端解耦与零东西向沙箱拓扑</h2>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight">前后端解耦、零东西向隔离与三层遥测拓扑</h2>
             <p className="mt-2 text-sm" style={{ color: "var(--site-text-2)" }}>
-              单机 Colima k3s 与阿里云 ACK / ACS 生产环境共用同一套镜像、协议与网络隔离模型。
+              单机 Colima k3s 与阿里云 ACK / ACS 生产环境共用同一套镜像、网络隔离模型与 Prometheus / Grafana 指标体系。
             </p>
           </div>
 
@@ -379,7 +430,7 @@ export function App() {
                   <span className="site-tag site-mono">GPL-3.0</span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed" style={{ color: "var(--site-text-2)" }}>
-                  独立 Rust 后端控制面服务：实现双轨沙箱调度、Idempotency-Key 幂等、OpenKruise WarmPool 探针、PostgreSQL 冷历史与加密 Vault、S3/OSS SigV4 快照及 HTTP/WS 双向代理。
+                  独立 Rust 后端控制面服务：实现双轨沙箱调度、Idempotency-Key 幂等、OpenKruise WarmPool 与 Pod 资源映射、PostgreSQL 冷历史、S3/OSS SigV4 快照、Prometheus 三层遥测聚合（`/api/ops/telemetry`）及 HTTP/WS 双向代理。
                 </p>
                 <div className="mt-4 flex flex-wrap gap-1.5">
                   {["Rust 1.90", "Axum 0.8", "Tokio", "SQLx", "Tungstenite", "Prometheus"].map((t) => (
@@ -407,10 +458,10 @@ export function App() {
                   <span className="site-tag site-mono">GPL-3.0</span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed" style={{ color: "var(--site-text-2)" }}>
-                  独立纯静态前端控制台：基于 React 19 + TypeScript + Tailwind v4 构建，Nginx Alpine 托管，内置石墨深色 / 极简浅色双主题、统一分段操作组、冷历史抽屉与 DSH 插件分发。
+                  独立纯静态前端控制台：基于 React 19 + TypeScript + Tailwind v4 构建，Nginx Alpine 托管，内置石墨深色 / 极简浅色双主题、零依赖原生 SVG 三层遥测图表、告警与探针抽屉、纯独立 Agent Gateway 模型视图及动态主机 DSH 插件一键安装。
                 </p>
                 <div className="mt-4 flex flex-wrap gap-1.5">
-                  {["React 19", "TypeScript", "Vite 6", "Tailwind v4", "Nginx Alpine"].map((t) => (
+                  {["React 19", "TypeScript", "Native SVG", "Tailwind v4", "Nginx Alpine"].map((t) => (
                     <span key={t} className="site-tag site-mono">
                       {t}
                     </span>

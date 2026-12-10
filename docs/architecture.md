@@ -27,11 +27,11 @@ Agent Hub 面向云端自主智能体执行场景（如 DeepSeek Harness Creator
 
 - **禁止东西向直连（Zero East-West）**：所有沙箱 Pod 默认应用 Default-Deny `NetworkPolicy`（阿里云 ACS 环境升级为增强型 `TrafficPolicy`），阻断沙箱间横向互访、内网数据库（`:5432`）、对象存储（`:9000`）、管理后台（`:15000` / `:3200`）与云元数据服务（`169.254.169.254`）。
 - **受控南北向通道**：入站仅允许 OpenKruise Envoy Gateway 访问沙箱 `3080` 与 `49983`；出站仅允许 DNS、Hub 控制面、中心模型网关代理口（`:8088`）与公网 HTTPS（`443`）。
-- **沙箱零密钥**：上游模型凭据全部托管在独立 Agent Gateway 或 Hub `AES-256-GCM` Vault 中，沙箱内仅持短时效签名 JWT。
+- **沙箱零密钥（纯独立网关托管）**：上游模型 API Key 与路由全部托管在独立 Agent Gateway 中，Hub 管理台与沙箱内部均不保存明文密钥，沙箱内仅持短时效签名 JWT。
 
 ---
 
-## 4. 前后端彻底解耦
+## 4. L1–L3 三层可观测性与前后端解耦
 
-- **`hub-server`（Rust）**：承载全部控制面 API、PostgreSQL 持久化、S3/OSS SigV4 快照读写、OpenKruise WarmPool 探针、Prometheus `/metrics`、HTTP/WS 双向代理与 CORS。
-- **`hub-console`（React + Nginx）**：纯静态单页应用，零 Node BFF；支持通过 CORS 直连独立 Hub 地址，也可通过内置 Nginx `HUB_UPSTREAM` 模板做同源反代。
+- **`hub-server`（Rust）**：承载全部控制面 API、PostgreSQL 持久化、S3/OSS SigV4 快照读写、OpenKruise WarmPool / Pod 资源探针、Prometheus `/metrics` 与内部 PromQL 聚合（`/api/ops/telemetry`）、HTTP/WS 双向代理及优雅降级。
+- **`hub-console`（React + Nginx）**：纯静态单页应用，零 Node BFF、零重型图表依赖（原生 SVG 渲染 L1 沙箱 SLO / L2 容器与 PVC / L3 GenAI 延迟与成本 + 告警抽屉），内置 Nginx `HUB_UPSTREAM` 反代与动态主机插件分发。
