@@ -1,0 +1,504 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-platform-grafana-dashboards
+  labels:
+    app: agent-platform-grafana
+    observability.agent-platform/layer: layer1-dashboards
+data:
+  l1-overview-slo.json: |
+    {
+      "uid": "agent-platform-l1-overview",
+      "title": "L1 · Agent Hub 沙箱总览与 SLO 大盘",
+      "tags": ["agent-platform", "layer-1", "slo", "openkruise"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 2,
+      "refresh": "10s",
+      "time": { "from": "now-1h", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "运行中沙箱 (Running)",
+          "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "agent_platform_sandboxes_total{status=\"running\"}", "refId": "A" }],
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "休眠沙箱 (Paused)",
+          "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "agent_platform_sandboxes_total{status=\"paused\"}", "refId": "A" }],
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "orange" } } }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "WarmPool 可用副本",
+          "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(sandboxset_available_replicas)", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "green", "value": 2 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "认领延迟 P95 (OpenKruise)",
+          "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(sandbox_claim_duration_seconds_bucket[15m]))) * 1000", "refId": "A" }],
+          "fieldConfig": { "defaults": { "unit": "ms", "noValue": "Idle", "color": { "mode": "fixed", "fixedColor": "blue" } } }
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "活跃 WS 复用隧道",
+          "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "agent_platform_ws_connections_active", "refId": "A" }],
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "purple" } } }
+        },
+        {
+          "id": 6,
+          "type": "stat",
+          "title": "Rust Hub 进程 RSS",
+          "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "agent_platform_process_resident_memory_bytes", "refId": "A" }],
+          "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "super-light-blue" } } }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "WarmPool 池水位趋势 (Desired vs Available vs Replicas)",
+          "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sandboxset_desired_replicas", "legendFormat": "Desired ({{`{{name}}`}})", "refId": "A" },
+            { "expr": "sandboxset_available_replicas", "legendFormat": "Available ({{`{{name}}`}})", "refId": "B" },
+            { "expr": "sandboxset_replicas", "legendFormat": "Total Replicas ({{`{{name}}`}})", "refId": "C" }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "沙箱生命周期状态分布 (Running / Paused / Terminated / Error)",
+          "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "agent_platform_sandboxes_total", "legendFormat": "{{`{{status}}`}}", "refId": "A" }]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "OpenKruise 认领 / 休眠 / 唤醒 延迟分位数 (P50 / P95)",
+          "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "histogram_quantile(0.50, sum by (le) (rate(sandbox_claim_duration_seconds_bucket[15m])))", "legendFormat": "Claim P50", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(sandbox_claim_duration_seconds_bucket[15m])))", "legendFormat": "Claim P95", "refId": "B" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(sandbox_pause_duration_seconds_bucket[15m])))", "legendFormat": "Pause P95", "refId": "C" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(sandbox_resume_duration_seconds_bucket[15m])))", "legendFormat": "Resume P95", "refId": "D" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "s" } }
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "双轨调度决策分布与认领失败 (Reuse / BusyFork / Dedicated / Errors)",
+          "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "agent_platform_schedule_reused_total", "legendFormat": "Reused Idle", "refId": "A" },
+            { "expr": "agent_platform_schedule_busy_forked_total", "legendFormat": "Busy-Forked", "refId": "B" },
+            { "expr": "agent_platform_schedule_dedicated_total", "legendFormat": "Dedicated 1:1", "refId": "C" },
+            { "expr": "agent_platform_schedule_idempotency_hits_total", "legendFormat": "Idempotency Hit", "refId": "D" },
+            { "expr": "agent_platform_claim_errors_total", "legendFormat": "Claim Error ({{`{{reason}}`}})", "refId": "E" }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Rust Hub HTTP RED：按路由 QPS 与状态码",
+          "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (route, status) (rate(agent_platform_http_requests_total[1m]))", "legendFormat": "{{`{{route}}`}} [{{`{{status}}`}}]", "refId": "A" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "reqps" } }
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Rust Hub HTTP P95 延迟（按路由模板）",
+          "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agent_platform_http_request_duration_seconds_bucket[5m]))) * 1000", "legendFormat": "P95 {{`{{route}}`}}", "refId": "A" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "ms" } }
+        },
+        {
+          "id": 13,
+          "type": "timeseries",
+          "title": "S3 / OSS 快照吞吐与错误 / 自动休眠与自愈",
+          "gridPos": { "x": 0, "y": 28, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "agent_platform_workspace_snapshots_total", "legendFormat": "Snapshots Saved", "refId": "A" },
+            { "expr": "agent_platform_workspace_snapshot_errors_total", "legendFormat": "Snapshot Errors", "refId": "B" },
+            { "expr": "agent_platform_idle_pauses_total", "legendFormat": "Idle Auto-Pauses", "refId": "C" },
+            { "expr": "agent_platform_self_heals_total", "legendFormat": "Expired Self-Heals", "refId": "D" }
+          ]
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "租户沙箱并发配额使用率 (Quota Ratio)",
+          "gridPos": { "x": 12, "y": 28, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "agent_platform_tenant_quota_usage_ratio", "legendFormat": "{{`{{tenant_id}}`}}", "refId": "A" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
+        }
+      ]
+    }
+
+  l2-infra-k8s.json: |
+    {
+      "uid": "agent-platform-l2-infra",
+      "title": "L2 · 容器资源、磁盘与 K8s 健康大盘",
+      "tags": ["agent-platform", "layer-2", "k8s", "resources"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "15s",
+      "time": { "from": "now-1h", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "异常沙箱容器 (OpenKruise)",
+          "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(sandbox_runtime_container_abnormal)", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "OOMKilled 容器数 (KSM)",
+          "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(kube_pod_container_status_last_terminated_reason{reason=\"OOMKilled\",namespace=~\"default|sandbox-system\"}) or vector(0)", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Pending Pods (调度阻塞)",
+          "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(kube_pod_status_phase{phase=\"Pending\",namespace=~\"default|sandbox-system\"}) or vector(0)", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "CrashLoopBackOff 容器数",
+          "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(kube_pod_container_status_waiting_reason{reason=\"CrashLoopBackOff\",namespace=~\"default|sandbox-system\"}) or vector(0)", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "沙箱与核心组件内存占用 (Kubelet Working Set)",
+          "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "pod_memory_working_set_bytes{namespace=~\"default|sandbox-system\"}",
+              "legendFormat": "{{`{{namespace}}`}}/{{`{{pod}}`}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": { "defaults": { "unit": "bytes" } }
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "沙箱与核心组件 CPU 使用率 (Cores)",
+          "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "rate(pod_cpu_usage_seconds_total{namespace=~\"default|sandbox-system\"}[1m])",
+              "legendFormat": "{{`{{namespace}}`}}/{{`{{pod}}`}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": { "defaults": { "unit": "short" } }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "PVC 存储卷磁盘使用率 (PostgreSQL / RustFS / Prometheus)",
+          "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "kubelet_volume_stats_used_bytes / clamp_min(kubelet_volume_stats_capacity_bytes, 1)",
+              "legendFormat": "{{`{{persistentvolumeclaim}}`}} ({{`{{namespace}}`}})",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "PVC Inode 使用率与容器重启增量",
+          "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "kubelet_volume_stats_inodes_used / clamp_min(kubelet_volume_stats_inodes, 1)",
+              "legendFormat": "Inode {{`{{persistentvolumeclaim}}`}}",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=~\"default|sandbox-system\"}[15m]))",
+              "legendFormat": "Restarts 15m {{`{{pod}}`}}",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "节点级 CPU CFS 限流比例 & 容器 OOM 累计事件",
+          "gridPos": { "x": 0, "y": 20, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(container_cpu_cfs_throttled_periods_total[5m])) / clamp_min(sum(rate(container_cpu_cfs_periods_total[5m])), 1)",
+              "legendFormat": "Cluster CFS Throttled Ratio",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(increase(container_oom_events_total[15m]))",
+              "legendFormat": "OOM Events (15m)",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "OpenKruise Controller 调谐速率与路由同步 P95",
+          "gridPos": { "x": 12, "y": 20, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum by (controller) (rate(controller_runtime_reconcile_total[1m]))",
+              "legendFormat": "reconcile {{`{{controller}}`}}",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total[1m]))",
+              "legendFormat": "ERROR {{`{{controller}}`}}",
+              "refId": "B"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(sandbox_route_sync_duration_seconds_bucket[5m])))",
+              "legendFormat": "Route Sync P95 (s)",
+              "refId": "C"
+            }
+          ]
+        }
+      ]
+    }
+
+  l3-genai-gateway.json: |
+    {
+      "uid": "agent-platform-l3-genai",
+      "title": "L3 · Central Agent Gateway & GenAI 成本延迟大盘",
+      "tags": ["agent-platform", "layer-3", "genai", "agentgateway"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "10s",
+      "time": { "from": "now-1h", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Agent Gateway 状态",
+          "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "up{job=\"agent-platform-agentgateway\"}", "refId": "A" }],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+              ]
+            }
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "活跃推理请求 (In-Flight)",
+          "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(agentgateway_requests_active) or vector(0)", "refId": "A" }],
+          "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "累计推理成本 (USD)",
+          "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "sum(agentgateway_gen_ai_client_cost_usd_total) or vector(0)", "refId": "A" }],
+          "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4, "color": { "mode": "fixed", "fixedColor": "purple" } } }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "TTFT 首字延迟 P95",
+          "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "refId": "A" }],
+          "fieldConfig": { "defaults": { "unit": "s", "noValue": "Idle", "color": { "mode": "fixed", "fixedColor": "orange" } } }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "TTFT 首字延迟 P50 / P95（按模型）",
+          "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "histogram_quantile(0.50, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "legendFormat": "P50 {{`{{gen_ai_request_model}}`}}", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "legendFormat": "P95 {{`{{gen_ai_request_model}}`}}", "refId": "B" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "s" } }
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "TPOT 每 Token 生成延迟 P50 / P95（按模型）",
+          "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "histogram_quantile(0.50, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_per_output_token_bucket[15m]))) * 1000", "legendFormat": "P50 {{`{{gen_ai_request_model}}`}}", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_per_output_token_bucket[15m]))) * 1000", "legendFormat": "P95 {{`{{gen_ai_request_model}}`}}", "refId": "B" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "ms" } }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Token 消耗量（按模型 & Input/Output/Cache 类型）",
+          "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (gen_ai_request_model, gen_ai_token_type) (agentgateway_gen_ai_client_token_usage_sum)", "legendFormat": "{{`{{gen_ai_request_model}}`}} ({{`{{gen_ai_token_type}}`}})", "refId": "A" }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "累计推理费用 USD（按供应商 & 模型）",
+          "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (gen_ai_system, gen_ai_request_model) (agentgateway_gen_ai_client_cost_usd_total)", "legendFormat": "{{`{{gen_ai_system}}`}} / {{`{{gen_ai_request_model}}`}}", "refId": "A" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4 } }
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Agent Gateway 请求速率（按协议/上游/状态码）",
+          "gridPos": { "x": 0, "y": 20, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (status, reason) (rate(agentgateway_requests_total[1m]))", "legendFormat": "HTTP {{`{{status}}`}} ({{`{{reason}}`}})", "refId": "A" },
+            { "expr": "sum(rate(agentgateway_requests_shed_total[1m]))", "legendFormat": "Shed / Rate-Limited", "refId": "B" }
+          ],
+          "fieldConfig": { "defaults": { "unit": "reqps" } }
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "上游调用总延迟 P95 与 Hub LLM 代理限流",
+          "gridPos": { "x": 12, "y": 20, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_upstream_call_duration_seconds_bucket[5m])))", "legendFormat": "Upstream Call P95 (s)", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_request_duration_seconds_bucket[5m])))", "legendFormat": "Gateway Request P95 (s)", "refId": "B" },
+            { "expr": "agent_platform_llm_rate_limited_total", "legendFormat": "Hub 429 Rate Limited", "refId": "C" }
+          ]
+        }
+      ]
+    }
+{{- end }}

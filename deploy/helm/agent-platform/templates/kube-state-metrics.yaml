@@ -1,0 +1,113 @@
+{{- $ksm := .Values.monitoring.kubeStateMetrics | default dict -}}
+{{- if and .Values.monitoring.enabled (ne (printf "%v" ($ksm.enabled | default true)) "false") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-platform-kube-state-metrics
+  labels:
+    app: agent-platform-kube-state-metrics
+    observability.agent-platform/layer: layer2-ecosystem
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-platform-kube-state-metrics
+  labels:
+    app: agent-platform-kube-state-metrics
+    observability.agent-platform/layer: layer2-ecosystem
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - nodes
+      - persistentvolumeclaims
+      - namespaces
+    verbs: ["list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-platform-kube-state-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-platform-kube-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: agent-platform-kube-state-metrics
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-platform-kube-state-metrics
+  labels:
+    app: agent-platform-kube-state-metrics
+    observability.agent-platform/layer: layer2-ecosystem
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-platform-kube-state-metrics
+  template:
+    metadata:
+      labels:
+        app: agent-platform-kube-state-metrics
+        observability.agent-platform/layer: layer2-ecosystem
+    spec:
+      serviceAccountName: agent-platform-kube-state-metrics
+      containers:
+        - name: kube-state-metrics
+          image: {{ .Values.monitoring.kubeStateMetrics.image | default "docker.io/bitnamilegacy/kube-state-metrics:2.14.0" }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--port=8080"
+            - "--telemetry-port=8081"
+            - "--resources=pods,nodes,deployments,replicasets,statefulsets,persistentvolumeclaims,namespaces"
+          ports:
+            - containerPort: 8080
+              name: http-metrics
+            - containerPort: 8081
+              name: telemetry
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-platform-kube-state-metrics
+  labels:
+    app: agent-platform-kube-state-metrics
+    observability.agent-platform/layer: layer2-ecosystem
+spec:
+  type: ClusterIP
+  ports:
+    - name: http-metrics
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: agent-platform-kube-state-metrics
+{{- end }}

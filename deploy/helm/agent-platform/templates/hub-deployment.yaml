@@ -1,0 +1,252 @@
+{{- if .Values.hub.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub-warmpool-reader
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+rules:
+  - apiGroups: ["agents.kruise.io"]
+    resources: ["sandboxsets", "sandboxes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub-warmpool-reader
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "agent-platform.fullname" . }}-hub
+roleRef:
+  kind: Role
+  name: {{ include "agent-platform.fullname" . }}-hub-warmpool-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  {{- if not .Values.hub.autoscaling.enabled }}
+  replicas: {{ .Values.hub.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: hub
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent-platform.labels" . | nindent 8 }}
+        app.kubernetes.io/component: hub
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.hub.service.port | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ include "agent-platform.fullname" . }}-hub
+      containers:
+        - name: hub
+          image: "{{ .Values.hub.image.repository }}:{{ .Values.hub.image.tag }}"
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.hub.service.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.hub.service.port | quote }}
+            - name: STORE_MODE
+              value: {{ .Values.hub.env.storeMode | quote }}
+            - name: HUB_PUBLIC_URL
+              value: {{ .Values.hub.env.hubPublicUrl | quote }}
+            - name: HUB_INTERNAL_URL
+              value: {{ .Values.hub.env.hubInternalUrl | quote }}
+            - name: E2B_MANAGER_URL
+              value: {{ .Values.hub.env.e2bManagerUrl | quote }}
+            - name: E2B_GATEWAY_URL
+              value: {{ .Values.hub.env.e2bGatewayUrl | quote }}
+            - name: E2B_DEFAULT_TEMPLATE
+              value: {{ .Values.hub.env.e2bDefaultTemplate | quote }}
+            - name: DSH_SANDBOX_PORT
+              value: {{ .Values.hub.env.dshSandboxPort | quote }}
+            - name: MAX_SANDBOXES_PER_TENANT
+              value: {{ .Values.hub.env.maxSandboxesPerTenant | quote }}
+            - name: IDLE_PAUSE_MINUTES
+              value: {{ .Values.hub.env.idlePauseMinutes | quote }}
+            - name: IDLE_SWEEP_INTERVAL_SEC
+              value: {{ .Values.hub.env.idleSweepIntervalSec | default "60" | quote }}
+            - name: DEFAULT_SCHEDULING_POLICY
+              value: {{ .Values.hub.env.defaultSchedulingPolicy | default "busy_fork" | quote }}
+            - name: LLM_RATE_LIMIT_RPM
+              value: {{ .Values.hub.env.llmRateLimitRpm | default "60" | quote }}
+            - name: WORKSPACE_STORAGE_MODE
+              value: {{ .Values.hub.env.workspaceStorageMode | default "memory" | quote }}
+            - name: WORKSPACE_S3_ENDPOINT
+              value: {{ .Values.hub.env.workspaceS3Endpoint | default (printf "http://%s-minio:9000" (include "agent-platform.fullname" .)) | quote }}
+            - name: WORKSPACE_S3_REGION
+              value: {{ .Values.hub.env.workspaceS3Region | default "us-east-1" | quote }}
+            - name: WORKSPACE_S3_BUCKET
+              value: {{ .Values.hub.env.workspaceS3Bucket | default "agent-workspaces" | quote }}
+            - name: WORKSPACE_S3_FORCE_PATH_STYLE
+              value: {{ .Values.hub.env.workspaceS3ForcePathStyle | default "true" | quote }}
+            {{- if .Values.agentGateway.enabled }}
+            {{- $agwMode := .Values.agentGateway.mode | default "external" }}
+            {{- $agwDefaultInternal := printf "http://%s-agentgateway.%s.svc.cluster.local:%d" (include "agent-platform.fullname" .) .Release.Namespace (int (.Values.agentGateway.service.proxyPort | default 8088)) }}
+            {{- $agwDefaultAdmin := printf "http://%s-agentgateway.%s.svc.cluster.local:%d" (include "agent-platform.fullname" .) .Release.Namespace (int (.Values.agentGateway.service.adminPort | default 15000)) }}
+            - name: AGENT_GATEWAY_INTERNAL_URL
+              value: {{ .Values.hub.env.agentGatewayInternalUrl | default (ternary .Values.agentGateway.external.internalUrl $agwDefaultInternal (eq $agwMode "external")) | default $agwDefaultInternal | quote }}
+            - name: AGENT_GATEWAY_PUBLIC_URL
+              value: {{ .Values.hub.env.agentGatewayPublicUrl | default "" | quote }}
+            - name: AGENT_GATEWAY_ADMIN_URL
+              value: {{ .Values.hub.env.agentGatewayAdminUrl | default (ternary .Values.agentGateway.external.adminUrl $agwDefaultAdmin (eq $agwMode "external")) | default $agwDefaultAdmin | quote }}
+            - name: AGENT_GATEWAY_UI_PUBLIC_URL
+              value: {{ .Values.hub.env.agentGatewayUiPublicUrl | default "" | quote }}
+            {{- end }}
+            {{- if .Values.monitoring.enabled }}
+            - name: PROMETHEUS_INTERNAL_URL
+              value: {{ .Values.hub.env.prometheusInternalUrl | default (printf "http://%s-prometheus.%s.svc.cluster.local:9090" (include "agent-platform.fullname" .) .Release.Namespace) | quote }}
+            {{- else if .Values.hub.env.prometheusInternalUrl }}
+            - name: PROMETHEUS_INTERNAL_URL
+              value: {{ .Values.hub.env.prometheusInternalUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.grafanaPublicUrl }}
+            - name: GRAFANA_PUBLIC_URL
+              value: {{ .Values.hub.env.grafanaPublicUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.prometheusPublicUrl }}
+            - name: PROMETHEUS_PUBLIC_URL
+              value: {{ .Values.hub.env.prometheusPublicUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.headlampPublicUrl }}
+            - name: HEADLAMP_PUBLIC_URL
+              value: {{ .Values.hub.env.headlampPublicUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.consolePublicUrl }}
+            - name: CONSOLE_PUBLIC_URL
+              value: {{ .Values.hub.env.consolePublicUrl | quote }}
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: DATABASE_URL
+                  optional: true
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: JWT_SECRET
+            - name: AUTH_DEV_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: AUTH_DEV_TOKEN
+                  optional: true
+            - name: E2B_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: E2B_API_KEY
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: DEEPSEEK_API_KEY
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            - name: WORKSPACE_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: WORKSPACE_S3_ACCESS_KEY
+                  optional: true
+            - name: WORKSPACE_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: WORKSPACE_S3_SECRET_KEY
+                  optional: true
+            - name: AGENT_GATEWAY_SANDBOX_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: AGENT_GATEWAY_SANDBOX_KEY
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.hub.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  type: {{ .Values.hub.service.type }}
+  selector:
+    app.kubernetes.io/component: hub
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.hub.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- if .Values.hub.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-hub
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "agent-platform.fullname" . }}-hub
+  minReplicas: {{ .Values.hub.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.hub.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hub.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,105 @@
+{{- if .Values.trafficPolicy.enabled }}
+# Default-Deny Ingress & Egress for all dsh sandboxes:
+# - Zero East-West sandbox-to-sandbox traffic (multi-agent V1 runs inside single sandbox via dsh-agent-team;
+#   V2 cross-sandbox coordination will route strictly through Hub /mesh/* without opening East-West).
+# - Ingress permitted ONLY from OpenKruise Envoy sandbox-gateway (ports 3080 & 49983).
+# - Egress permitted ONLY to Hub (/llm/* & /internal/events), kube-dns, and optionally public HTTPS
+#   while blocking all RFC1918 VPC CIDRs and cloud IMDS (169.254.169.254/32).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-sandbox-isolation
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+  {{- if eq .Values.trafficPolicy.mode "aliyun-enhanced" }}
+  annotations:
+    network.alibabacloud.com/network-policy-mode: "enhanced-traffic-policy"
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      platform.dsh/role: sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.trafficPolicy.sandboxSystemNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.hub.env.dshSandboxPort | int }}
+        - protocol: TCP
+          port: 49983
+  egress:
+    # 1. Allow DNS lookups via kube-dns
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. Allow strictly Hub control plane (/llm/* fallback & /internal/*)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: hub
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.hub.service.port }}
+    {{- if .Values.agentGateway.enabled }}
+    {{- $agwMode := .Values.agentGateway.mode | default "external" }}
+    {{- if eq $agwMode "embedded" }}
+    # 3. Allow strictly embedded Central Agent Gateway proxy port (LLM + MCP); Admin UI :15000 stays unreachable from sandboxes
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agentgateway
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentGateway.service.proxyPort | default 8088 }}
+    {{- else }}
+    {{- if .Values.agentGateway.external.namespace }}
+    # 3a. Allow strictly standalone Agent Gateway namespace proxy port; Admin UI :15000 stays unreachable from sandboxes
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.agentGateway.external.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agentgateway
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentGateway.service.proxyPort | default 8088 }}
+    {{- end }}
+    {{- if .Values.agentGateway.external.allowedCidrs }}
+    # 3b. Allow strictly external standalone Agent Gateway host CIDRs on proxy port ONLY (blocks Admin UI :15000 and all other host ports)
+    - to:
+        {{- range .Values.agentGateway.external.allowedCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentGateway.service.proxyPort | default 8088 }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.trafficPolicy.allowPublicHttpsEgress }}
+    # 3. Allow public HTTPS (Git/npm/PyPI) while blocking RFC1918 private VPCs & IMDS metadata
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.trafficPolicy.blockedPrivateCidrs | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+{{- end }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-platform
+description: Unified cloud sandbox orchestration chart for DeepSeek Harness (dsh) — 100% parity across local Mac mini k3s and Alibaba Cloud ACK/ACS.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

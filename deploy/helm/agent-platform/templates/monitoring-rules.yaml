@@ -1,0 +1,180 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-platform-prometheus-rules
+  labels:
+    app: agent-platform-prometheus
+    observability.agent-platform/layer: layer1-alerts
+data:
+  agent-platform-alerts.yml: |
+    groups:
+      - name: agent_platform.layer1_sandbox_lifecycle
+        interval: 30s
+        rules:
+          - alert: WarmPoolDepleted
+            expr: sandboxset_available_replicas == 0
+            for: 1m
+            labels:
+              severity: critical
+              layer: l1-lifecycle
+            annotations:
+              summary: "WarmPool {{`{{ $labels.name }}`}} has 0 available sandboxes"
+              description: "SandboxSet {{`{{ $labels.namespace }}`}}/{{`{{ $labels.name }}`}} is completely depleted; new sessions will degrade to cold starts."
+
+          - alert: WarmPoolBelowDesired
+            expr: sandboxset_available_replicas < sandboxset_desired_replicas
+            for: 3m
+            labels:
+              severity: warning
+              layer: l1-lifecycle
+            annotations:
+              summary: "WarmPool {{`{{ $labels.name }}`}} below desired capacity"
+              description: "Available replicas ({{`{{ $value }}`}}) stayed below desired_replicas for >3m."
+
+          - alert: SandboxClaimLatencyP95High
+            expr: histogram_quantile(0.95, sum by (le) (rate(sandbox_claim_duration_seconds_bucket[5m]))) > 3
+            for: 2m
+            labels:
+              severity: warning
+              layer: l1-lifecycle
+            annotations:
+              summary: "Sandbox claim P95 latency exceeds 3s"
+              description: "Current P95 WarmPool claim latency is {{`{{ printf \"%.2f\" $value }}`}}s."
+
+          - alert: SandboxRuntimeContainerAbnormal
+            expr: sum by (namespace, name, container) (sandbox_runtime_container_abnormal) > 0
+            for: 1m
+            labels:
+              severity: critical
+              layer: l1-lifecycle
+            annotations:
+              summary: "Sandbox runtime container abnormal ({{`{{ $labels.name }}`}})"
+              description: "OpenKruise reported abnormal runtime container {{`{{ $labels.container }}`}} in sandbox {{`{{ $labels.name }}`}}."
+
+          - alert: SandboxQuotaBreakerOpen
+            expr: sum(rate(sandbox_manager_quota_breaker_open_duration_seconds_count[5m])) > 0
+            for: 1m
+            labels:
+              severity: critical
+              layer: l1-lifecycle
+            annotations:
+              summary: "OpenKruise Sandbox Manager quota breaker tripped"
+              description: "Sandbox manager quota circuit breaker opened in the last 5m."
+
+      - name: agent_platform.layer2_infra_resources
+        interval: 30s
+        rules:
+          - alert: SandboxPodOOMKilled
+            expr: max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{reason="OOMKilled",namespace=~"default|sandbox-system"}) == 1
+            for: 1m
+            labels:
+              severity: critical
+              layer: l2-infra
+            annotations:
+              summary: "Container OOMKilled in {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}"
+              description: "Container {{`{{ $labels.container }}`}} was terminated due to OOMKilled."
+
+          - alert: SandboxPodCrashLooping
+            expr: max by (namespace, pod, container) (kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace=~"default|sandbox-system"}) == 1
+            for: 2m
+            labels:
+              severity: critical
+              layer: l2-infra
+            annotations:
+              summary: "Pod CrashLoopBackOff: {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}"
+              description: "Container {{`{{ $labels.container }}`}} is stuck in CrashLoopBackOff."
+
+          - alert: SandboxPodPendingTooLong
+            expr: max by (namespace, pod) (kube_pod_status_phase{phase="Pending",namespace=~"default|sandbox-system"}) == 1
+            for: 3m
+            labels:
+              severity: warning
+              layer: l2-infra
+            annotations:
+              summary: "Pod Pending > 3m: {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}"
+              description: "Pod has remained Pending for over 3 minutes (possible CPU/memory scheduling exhaustion)."
+
+          - alert: VolumeDiskUsageHigh
+            expr: (kubelet_volume_stats_used_bytes / clamp_min(kubelet_volume_stats_capacity_bytes, 1)) > 0.85
+            for: 5m
+            labels:
+              severity: warning
+              layer: l2-infra
+            annotations:
+              summary: "PVC disk usage > 85% ({{`{{ $labels.persistentvolumeclaim }}`}})"
+              description: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} disk usage is {{`{{ $value | humanizePercentage }}`}}."
+
+          - alert: VolumeInodeUsageHigh
+            expr: (kubelet_volume_stats_inodes_used / clamp_min(kubelet_volume_stats_inodes, 1)) > 0.85
+            for: 5m
+            labels:
+              severity: warning
+              layer: l2-infra
+            annotations:
+              summary: "PVC inode usage > 85% ({{`{{ $labels.persistentvolumeclaim }}`}})"
+              description: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} inode utilization is {{`{{ $value | humanizePercentage }}`}}."
+
+      - name: agent_platform.layer3_control_plane_and_llm
+        interval: 30s
+        rules:
+          - alert: AgentHubDown
+            expr: up{job="agent-platform-hub"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              layer: l3-hub
+            annotations:
+              summary: "Rust hub-server scrape target is DOWN"
+              description: "Prometheus cannot scrape agent-platform-hub /metrics for >1m."
+
+          - alert: AgentHubHttp5xxRateHigh
+            expr: (sum(rate(agent_platform_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(agent_platform_http_requests_total[5m])), 0.001)) > 0.05
+            for: 2m
+            labels:
+              severity: critical
+              layer: l3-hub
+            annotations:
+              summary: "Hub HTTP 5xx error ratio > 5%"
+              description: "Control-plane HTTP 5xx ratio is {{`{{ $value | humanizePercentage }}`}}."
+
+          - alert: WorkspaceSnapshotErrors
+            expr: increase(agent_platform_workspace_snapshot_errors_total[15m]) > 0
+            for: 1m
+            labels:
+              severity: warning
+              layer: l3-hub
+            annotations:
+              summary: "Workspace S3/OSS snapshot upload errors detected"
+              description: "{{`{{ printf \"%.0f\" $value }}`}} snapshot upload failures occurred in the last 15m."
+
+          - alert: TenantSandboxQuotaNearLimit
+            expr: agent_platform_tenant_quota_usage_ratio >= 0.9
+            for: 5m
+            labels:
+              severity: warning
+              layer: l3-hub
+            annotations:
+              summary: "Tenant {{`{{ $labels.tenant_id }}`}} sandbox quota >= 90%"
+              description: "Tenant {{`{{ $labels.tenant_id }}`}} is at {{`{{ $value | humanizePercentage }}`}} concurrent sandbox quota."
+
+          - alert: AgentGatewayDown
+            expr: up{job="agent-platform-agentgateway"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              layer: l3-genai
+            annotations:
+              summary: "Central Agent Gateway is DOWN"
+              description: "Prometheus cannot scrape agentgateway stats target for >1m."
+
+          - alert: AgentGatewayTTFTLatencyHigh
+            expr: histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[5m]))) > 10
+            for: 3m
+            labels:
+              severity: warning
+              layer: l3-genai
+            annotations:
+              summary: "LLM TTFT P95 > 10s for {{`{{ $labels.gen_ai_request_model }}`}}"
+              description: "Model {{`{{ $labels.gen_ai_request_model }}`}} P95 time-to-first-token reached {{`{{ printf \"%.2f\" $value }}`}}s."
+{{- end }}

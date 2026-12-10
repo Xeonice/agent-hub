@@ -1,0 +1,173 @@
+{{- if .Values.postgres.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-postgres-init
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+data:
+  0001_init.sql: |
+    CREATE TABLE IF NOT EXISTS sessions (
+      session_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      workspace_mode TEXT NOT NULL DEFAULT 'cloud',
+      workspace_id TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS sessions_tenant_idx ON sessions (tenant_id);
+
+    CREATE TABLE IF NOT EXISTS sandboxes (
+      sandbox_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+      group_id TEXT NOT NULL,
+      parent_sandbox_id TEXT,
+      depth INTEGER NOT NULL DEFAULT 0,
+      workspace_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'provisioning',
+      e2b_sandbox_id TEXT NOT NULL,
+      envd_access_token TEXT NOT NULL,
+      launch_token TEXT NOT NULL,
+      pod_resource TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS sandboxes_tenant_status_idx ON sandboxes (tenant_id, status);
+    CREATE INDEX IF NOT EXISTS sandboxes_session_idx ON sandboxes (session_id);
+    CREATE INDEX IF NOT EXISTS sandboxes_group_idx ON sandboxes (group_id);
+
+    CREATE TABLE IF NOT EXISTS event_logs (
+      session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      payload JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (session_id, seq)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_profiles (
+      tenant_id TEXT PRIMARY KEY,
+      cordis_yml TEXT NOT NULL DEFAULT '',
+      plugins_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  0002_v1_production.sql: |
+    CREATE TABLE IF NOT EXISTS workspaces (
+      tenant_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      object_key TEXT NOT NULL,
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (tenant_id, workspace_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_workspaces_tenant ON workspaces (tenant_id, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS llm_usage_logs (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      sandbox_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status_code INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_llm_usage_tenant ON llm_usage_logs (tenant_id, created_at DESC);
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-postgres-data
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.postgres.storageSize | default "2Gi" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-postgres
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: postgres
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent-platform.labels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image | default "postgres:16-alpine" }}
+          ports:
+            - name: pg
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.postgres.database | default "agent_platform" | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.postgres.username | default "postgres" | quote }}
+            - name: POSTGRES_PASSWORD
+              value: {{ .Values.postgres.password | default "postgres" | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.postgres.username | default "postgres" | quote }}, "-d", {{ .Values.postgres.database | default "agent_platform" | quote }}]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init-sql
+              mountPath: /docker-entrypoint-initdb.d
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "agent-platform.fullname" . }}-postgres-data
+        - name: init-sql
+          configMap:
+            name: {{ include "agent-platform.fullname" . }}-postgres-init
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agent-platform.fullname" . }}-postgres
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/component: postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+{{- end }}

@@ -1,0 +1,125 @@
+# Alibaba Cloud Production Profile (ACK Managed + ACS Agent Sandbox + RDS PG + OSS + ALB)
+# Zero code change from Mac mini — only Helm values differ.
+environment: aliyun
+
+postgres:
+  # Use managed Alibaba Cloud RDS PostgreSQL (injected via Secret DATABASE_URL)
+  enabled: false
+
+minio:
+  # Use managed Alibaba Cloud OSS S3-compatible endpoint in production
+  enabled: false
+
+hub:
+  enabled: true
+  replicaCount: 2
+  # In production, provision `agent-platform-hub-secrets` via Aliyun KMS / ExternalSecrets / kubectl create secret
+  createSecret: false
+  existingSecret: agent-platform-hub-secrets
+  image:
+    repository: registry-vpc.cn-hangzhou.aliyuncs.com/agent-platform/hub-server
+    tag: v0.2.0
+    pullPolicy: Always
+  env:
+    storeMode: postgres
+    hubPublicUrl: https://hub.your-domain.com
+    hubInternalUrl: http://agent-platform-hub.default.svc.cluster.local:3100
+    e2bManagerUrl: http://sandbox-manager.sandbox-system.svc.cluster.local:8080
+    e2bGatewayUrl: http://sandbox-gateway.sandbox-system.svc.cluster.local:7788
+    e2bDefaultTemplate: dsh-base
+    maxSandboxesPerTenant: "5"
+    idlePauseMinutes: "10"
+    idleSweepIntervalSec: "60"
+    defaultSchedulingPolicy: busy_fork
+    llmRateLimitRpm: "120"
+    workspaceStorageMode: s3
+    # Alibaba Cloud OSS S3-compatible internal VPC endpoint (zero egress fee)
+    workspaceS3Endpoint: https://oss-cn-hangzhou-internal.aliyuncs.com
+    workspaceS3Region: oss-cn-hangzhou
+    workspaceS3Bucket: agent-platform-workspaces
+    workspaceS3ForcePathStyle: "false"
+    agentGatewayPublicUrl: https://gateway.your-domain.com
+    agentGatewayUiPublicUrl: https://gateway-ui.your-domain.com/ui
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 65
+
+ingress:
+  enabled: true
+  className: alb
+  host: hub.your-domain.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    alb.ingress.kubernetes.io/connection-idle-timeout: "3600"
+  tls:
+    - hosts:
+        - hub.your-domain.com
+      secretName: hub-tls-cert
+
+sandboxSet:
+  enabled: true
+  name: dsh-base
+  replicas: 10
+  image: registry-vpc.cn-hangzhou.aliyuncs.com/agent-platform/dsh-sandbox:v0.1.0
+  imagePullPolicy: Always
+  command: []
+  runtimeClassName: ""
+  podLabels:
+    platform.dsh/role: sandbox
+    platform.dsh/profile: aliyun-acs
+    # Native Alibaba Cloud ACS Agent Sandbox (MicroVM isolation + fast snapshot pause/resume)
+    alibabacloud.com/acs: "true"
+    alibabacloud.com/compute-class: "agent-sandbox"
+    alibabacloud.com/compute-qos: "default"
+  podAnnotations:
+    # Enable ACS Enhanced TrafficPolicy (domain-level allowlist & zero East-West isolation)
+    network.alibabacloud.com/network-policy-mode: "enhanced-traffic-policy"
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+
+trafficPolicy:
+  enabled: true
+  mode: aliyun-enhanced
+  allowPublicHttpsEgress: true
+
+# On Alibaba Cloud ACK, you can either use Managed ARMS Prometheus/Grafana (scraping Hub /metrics &
+# OpenKruise endpoints) or set monitoring.enabled=true to self-host in-cluster with the exact same dashboard.
+monitoring:
+  enabled: false
+
+headlamp:
+  enabled: false
+  clusterRoleName: view
+
+# Central Model & Agent Gateway (Linux Foundation / Solo.io agentgateway)
+# Recommended production topology: deploy standalone Helm chart (`agent-gateway/deploy/helm/agent-gateway`)
+# in its own `agent-gateway` namespace and connect here via `mode: external`.
+agentGateway:
+  enabled: true
+  mode: external
+  service:
+    proxyPort: 8088
+    adminPort: 15000
+    statsPort: 15020
+  external:
+    internalUrl: http://agent-gateway.agent-gateway.svc.cluster.local:8088
+    adminUrl: http://agent-gateway.agent-gateway.svc.cluster.local:15000
+    statsTarget: agent-gateway.agent-gateway.svc.cluster.local:15020
+    namespace: agent-gateway
+    allowedCidrs: []

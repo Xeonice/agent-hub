@@ -9,12 +9,17 @@
 
 ## 仓库拓扑（Umbrella & Submodules）
 
-本仓库为 **Agent Hub 集成总仓**，负责整体架构文档、一键编排与项目官网维护，并通过 Git Submodules 分管两个独立子仓库：
+本仓库为 **Agent Hub 集成总仓**，负责整体架构文档、K8s / 阿里云 Helm 编排、DSH 客户端适配器与沙箱镜像以及项目官网维护，并通过 Git Submodules 分管核心前后端子仓库与网关插件：
 
 | 目录 / 仓库 | 角色 | 技术栈 | 仓库地址 |
 | :--- | :--- | :--- | :--- |
 | [`hub-server/`](./hub-server) | 独立控制面后端与双轨调度器 | Rust · Axum · Tokio · SQLx · Tungstenite | https://github.com/Xeonice/hub-server |
 | [`hub-console/`](./hub-console) | 纯静态前端管理控制台（零 Node BFF） | React 19 · TypeScript · Vite 6 · Tailwind v4 · Nginx | https://github.com/Xeonice/hub-console |
+| [`clients/dsh-cloud-workspace/`](./clients/dsh-cloud-workspace) | DeepSeek Harness 云端工作区原生 Cordis 插件 | TypeScript · Cordis · WebSocket Mux | 本仓维护 |
+| [`clients/dsh-agent-gateway/`](./clients/dsh-agent-gateway) | DeepSeek Harness 中心模型网关插件 | TypeScript · Cordis · Agent Gateway | https://github.com/Xeonice/dsh-plugin-agent-gateway |
+| [`deploy/helm/agent-platform/`](./deploy/helm/agent-platform) | K8s / 阿里云 ACK+ACS 生产 Helm Chart（含 L1–L3 监控与告警） | Helm · OpenKruise · Prometheus · Grafana · KSM | 本仓维护 |
+| [`sandbox-image/`](./sandbox-image) | 云端沙箱运行时镜像（`dsh` + `envd` + JSONL 同步） | Docker · Node 22 · DeepSeek Harness | 本仓维护 |
+| [`scripts/`](./scripts) | 集群启动、阿里云发布与 OpenKruise `envd -isnotfc` 修复脚本 | Bash · Helm · kubectl | 本仓维护 |
 | [`website/`](./website) | 项目官网源码（Vercel 自动构建发布） | React 19 · TypeScript · Vite 6 · Tailwind v4 | 本仓维护 |
 | [`docs/`](./docs/architecture.md) | 架构设计、安全边界与云端部署说明 | Markdown | 本仓维护 |
 

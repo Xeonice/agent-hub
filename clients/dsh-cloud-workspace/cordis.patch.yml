@@ -1,0 +1,12 @@
+# Official DeepSeek Harness (dsh) Cordis patch overlay to mount the native Cloud Workspace plugin.
+# Launch official `dsh web` with zero fork:
+#   dsh --profile web --patch ./packages/dsh-plugin-cloud-workspace/cordis.patch.yml
+# Or install directly into your profile:
+#   dsh plugin --profile web add ./packages/dsh-plugin-cloud-workspace
+
+- insert:
+    - id: cloud-workspace
+      name: /Users/douglasdong/orca/projects/agent-platform/packages/dsh-plugin-cloud-workspace/lib/index.js
+      config:
+        hubUrl: !!js "process.env.CLOUD_HUB_URL || 'http://127.0.0.1:3100'"
+        userToken: !!js "process.env.CLOUD_USER_TOKEN || 'dev-user-token'"

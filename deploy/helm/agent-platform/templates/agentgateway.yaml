@@ -1,0 +1,237 @@
+{{- if and .Values.agentGateway.enabled (eq (.Values.agentGateway.mode | default "external") "embedded") }}
+{{- $fullname := include "agent-platform.fullname" . -}}
+{{- $proxyPort := .Values.agentGateway.service.proxyPort | default 8088 -}}
+{{- $adminPort := .Values.agentGateway.service.adminPort | default 15000 -}}
+{{- $statsPort := .Values.agentGateway.service.statsPort | default 15020 -}}
+{{- $readinessPort := .Values.agentGateway.service.readinessPort | default 15021 -}}
+{{- $useSqlite := not .Values.agentGateway.databaseUrl -}}
+{{- if .Values.agentGateway.createSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.agentGateway.existingSecret | default (printf "%s-agentgateway-secrets" $fullname) }}
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agentgateway
+type: Opaque
+stringData:
+  {{- if .Values.agentGateway.secretValues.sessionKey }}
+  SESSION_KEY: {{ .Values.agentGateway.secretValues.sessionKey | quote }}
+  {{- end }}
+  {{- if .Values.agentGateway.secretValues.deepseekApiKey }}
+  DEEPSEEK_API_KEY: {{ .Values.agentGateway.secretValues.deepseekApiKey | quote }}
+  {{- end }}
+  {{- if .Values.agentGateway.secretValues.anthropicApiKey }}
+  ANTHROPIC_API_KEY: {{ .Values.agentGateway.secretValues.anthropicApiKey | quote }}
+  {{- end }}
+  {{- if .Values.agentGateway.secretValues.openaiApiKey }}
+  OPENAI_API_KEY: {{ .Values.agentGateway.secretValues.openaiApiKey | quote }}
+  {{- end }}
+---
+{{- end }}
+{{- if $useSqlite }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-agentgateway-data
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agentgateway
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.agentGateway.storageSize | default "1Gi" }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-agentgateway-config
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agentgateway
+data:
+  config.yaml: |
+    # Central Model & Agent Gateway (Linux Foundation / Solo.io agentgateway)
+    # Hybrid storage: Helm manages baseline ports/auth while UI-managed providers,
+    # models, virtual keys, budgets, MCP servers, and request logs persist in DB.
+    config:
+      enableIpv6: false
+      adminAddr: "0.0.0.0:{{ $adminPort }}"
+      statsAddr: "0.0.0.0:{{ $statsPort }}"
+      readinessAddr: "0.0.0.0:{{ $readinessPort }}"
+      database:
+        url: {{ .Values.agentGateway.databaseUrl | default "/data/agentgateway.db" | quote }}
+      storage:
+        mode: {{ .Values.agentGateway.storageMode | default "hybrid" }}
+
+    gateways:
+      default:
+        port: {{ $proxyPort }}
+
+    llm:
+      gateways:
+        - default
+      policies:
+        cors:
+          allowOrigins:
+            - "*"
+          allowHeaders:
+            - "authorization"
+            - "x-api-key"
+            - "anthropic-version"
+            - "anthropic-beta"
+            - "content-type"
+          allowMethods:
+            - "GET"
+            - "POST"
+            - "OPTIONS"
+        {{- if ne (.Values.agentGateway.authMode | default "optional") "none" }}
+        apiKey:
+          mode: {{ .Values.agentGateway.authMode | default "optional" }}
+          location:
+            expression: >-
+              ("x-api-key" in request.headers)
+                ? request.headers["x-api-key"]
+                : (("authorization" in request.headers)
+                    ? (request.headers["authorization"].startsWith("Bearer ")
+                        ? request.headers["authorization"].substring(7)
+                        : request.headers["authorization"])
+                    : "")
+          keys:
+            - key: {{ .Values.agentGateway.sandboxApiKey | default "agw-sandbox-dev-key" | quote }}
+              metadata:
+                role: "cloud-sandbox"
+                source: "agent-platform"
+            - key: {{ .Values.agentGateway.localClientApiKey | default "agw-local-dev-key" | quote }}
+              metadata:
+                role: "local-client"
+                source: "agent-platform"
+        {{- end }}
+      models:
+        {{- if .Values.agentGateway.baselineModels }}
+        {{- toYaml .Values.agentGateway.baselineModels | nindent 8 }}
+        {{- else }}
+        []
+        {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-agentgateway
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agentgateway
+spec:
+  replicas: {{ .Values.agentGateway.replicaCount | default 1 }}
+  {{- if $useSqlite }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: agentgateway
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent-platform.labels" . | nindent 8 }}
+        app.kubernetes.io/component: agentgateway
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $statsPort | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      {{- if $useSqlite }}
+      initContainers:
+        - name: fix-data-perms
+          image: {{ .Values.agentGateway.initImage | default "rancher/mirrored-library-busybox:1.37.0" }}
+          command: ["sh", "-c", "mkdir -p /data && chown -R 65532:65532 /data"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- end }}
+      containers:
+        - name: agentgateway
+          image: {{ .Values.agentGateway.image | default "cr.agentgateway.dev/agentgateway:v1.8.1" }}
+          imagePullPolicy: {{ .Values.agentGateway.pullPolicy | default "IfNotPresent" }}
+          args:
+            - "-f"
+            - "/etc/agentgateway/config.yaml"
+          ports:
+            - name: proxy
+              containerPort: {{ $proxyPort }}
+              protocol: TCP
+            - name: admin
+              containerPort: {{ $adminPort }}
+              protocol: TCP
+            - name: stats
+              containerPort: {{ $statsPort }}
+              protocol: TCP
+            - name: readiness
+              containerPort: {{ $readinessPort }}
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: {{ .Values.agentGateway.existingSecret | default (printf "%s-agentgateway-secrets" $fullname) }}
+                optional: true
+          volumeMounts:
+            - name: config
+              mountPath: /etc/agentgateway
+              readOnly: true
+            {{- if $useSqlite }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: readiness
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: readiness
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.agentGateway.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}-agentgateway-config
+        {{- if $useSqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-agentgateway-data
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-agentgateway
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agentgateway
+spec:
+  type: {{ .Values.agentGateway.service.type | default "ClusterIP" }}
+  selector:
+    app.kubernetes.io/component: agentgateway
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: proxy
+      port: {{ $proxyPort }}
+      targetPort: proxy
+      protocol: TCP
+    - name: admin
+      port: {{ $adminPort }}
+      targetPort: admin
+      protocol: TCP
+    - name: stats
+      port: {{ $statsPort }}
+      targetPort: stats
+      protocol: TCP
+{{- end }}

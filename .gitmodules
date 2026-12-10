@@ -4,3 +4,6 @@
 [submodule "hub-console"]
 	path = hub-console
 	url = https://github.com/Xeonice/hub-console.git
+[submodule "clients/dsh-agent-gateway"]
+	path = clients/dsh-agent-gateway
+	url = https://github.com/Xeonice/dsh-plugin-agent-gateway.git

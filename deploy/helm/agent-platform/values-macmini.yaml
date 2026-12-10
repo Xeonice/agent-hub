@@ -1,0 +1,114 @@
+# Local Mac mini (Colima k3s + OpenKruise Agents v0.6.0 + PostgreSQL + Real dsh-sandbox:v1)
+# Same Helm chart and Hub code as Alibaba Cloud production; scaled down for single-node dev/verify.
+environment: macmini
+
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  database: agent_platform
+  username: postgres
+  password: postgres
+  storageSize: 2Gi
+
+minio:
+  enabled: true
+  image: rustfs/rustfs:latest
+  accessKey: minioadmin
+  secretKey: minioadmin
+  storageSize: 4Gi
+
+hub:
+  enabled: true
+  replicaCount: 1
+  createSecret: true
+  existingSecret: agent-platform-hub-secrets
+  secretValues:
+    jwtSecret: macmini-dev-jwt-secret-change-in-prod-32chars
+    authDevToken: dev-user-token
+  image:
+    repository: agent-platform/hub
+    tag: rust
+    pullPolicy: IfNotPresent
+  env:
+    storeMode: postgres
+    hubPublicUrl: http://127.0.0.1:3100
+    hubInternalUrl: http://agent-platform-hub.default.svc.cluster.local:3100
+    e2bManagerUrl: http://sandbox-manager.sandbox-system.svc.cluster.local:8080
+    e2bGatewayUrl: http://sandbox-gateway.sandbox-system.svc.cluster.local:7788
+    e2bDefaultTemplate: dsh-base
+    maxSandboxesPerTenant: "5"
+    idlePauseMinutes: "30"
+    idleSweepIntervalSec: "60"
+    defaultSchedulingPolicy: busy_fork
+    llmRateLimitRpm: "60"
+    workspaceStorageMode: s3
+    workspaceS3Endpoint: http://agent-platform-minio:9000
+    workspaceS3Region: us-east-1
+    workspaceS3Bucket: agent-workspaces
+    workspaceS3ForcePathStyle: "true"
+    agentGatewayPublicUrl: http://127.0.0.1:8088
+    agentGatewayUiPublicUrl: http://127.0.0.1:15000/ui
+    grafanaPublicUrl: http://127.0.0.1:3000
+    prometheusPublicUrl: http://127.0.0.1:9090
+    headlampPublicUrl: http://127.0.0.1:4466
+    consolePublicUrl: http://127.0.0.1:3200
+  autoscaling:
+    enabled: false
+
+ingress:
+  enabled: false
+
+sandboxSet:
+  enabled: true
+  name: dsh-base
+  replicas: 2
+  image: agent-platform/dsh-sandbox:v1
+  imagePullPolicy: IfNotPresent
+  command: []
+  runtimeClassName: ""
+  podLabels:
+    platform.dsh/role: sandbox
+    platform.dsh/profile: macmini
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: 150m
+      memory: 384Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+
+trafficPolicy:
+  enabled: true
+  mode: network-policy
+  allowPublicHttpsEgress: true
+
+monitoring:
+  enabled: true
+  prometheusImage: prom/prometheus:v2.55.1
+  grafanaImage: grafana/grafana:11.5.2
+  grafanaAdminPassword: admin
+  grafanaAnonymousViewer: "true"
+
+headlamp:
+  enabled: true
+  image: ghcr.io/headlamp-k8s/headlamp:v0.28.0
+  clusterRoleName: cluster-admin
+
+agentGateway:
+  enabled: true
+  # Decoupled standalone Agent Gateway service running on host (e.g. via launchd/systemd)
+  # Independent of Colima, k3s, and agent-hub lifecycle.
+  mode: external
+  sandboxApiKey: agw-sandbox-dev-key
+  service:
+    proxyPort: 8088
+    adminPort: 15000
+    statsPort: 15020
+  external:
+    # 192.168.5.2 is the standard Colima/Lima VM host gateway address; override via values-local.yaml if needed
+    internalUrl: http://192.168.5.2:8088
+    adminUrl: http://192.168.5.2:15000
+    statsTarget: 192.168.5.2:15020
+    allowedCidrs:
+      - 192.168.5.2/32

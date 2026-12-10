@@ -1,0 +1,53 @@
+{{- if .Values.sandboxSet.enabled }}
+apiVersion: agents.kruise.io/v1alpha1
+kind: SandboxSet
+metadata:
+  name: {{ .Values.sandboxSet.name }}
+  {{- if .Values.sandboxSet.namespace }}
+  namespace: {{ .Values.sandboxSet.namespace }}
+  {{- end }}
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.sandboxSet.replicas }}
+  runtimes:
+    # Injects openkruise/agent-runtime (envd:49983) for E2B files/exec/pause/resume
+    - name: agent-runtime
+  template:
+    metadata:
+      labels:
+        platform.dsh/sandboxset: {{ .Values.sandboxSet.name | quote }}
+        {{- range $k, $v := .Values.sandboxSet.podLabels }}
+        {{ $k }}: {{ $v | quote }}
+        {{- end }}
+      {{- if .Values.sandboxSet.podAnnotations }}
+      annotations:
+        {{- range $k, $v := .Values.sandboxSet.podAnnotations }}
+        {{ $k }}: {{ $v | quote }}
+        {{- end }}
+      {{- end }}
+    spec:
+      {{- if .Values.sandboxSet.runtimeClassName }}
+      runtimeClassName: {{ .Values.sandboxSet.runtimeClassName }}
+      {{- end }}
+      automountServiceAccountToken: false
+      containers:
+        - name: sandbox
+          image: {{ .Values.sandboxSet.image }}
+          imagePullPolicy: {{ .Values.sandboxSet.imagePullPolicy }}
+          {{- if .Values.sandboxSet.command }}
+          command:
+            {{- toYaml .Values.sandboxSet.command | nindent 12 }}
+          {{- end }}
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - name: dsh-web
+              containerPort: {{ .Values.hub.env.dshSandboxPort | int }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.sandboxSet.resources | nindent 12 }}
+{{- end }}

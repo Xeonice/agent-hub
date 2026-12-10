@@ -1,0 +1,20 @@
+# Cordis patch-list overlay applied when `dsh web` runs inside an isolated cloud sandbox.
+# Uses real `@deepseek-ai/dsh` Cordis patch-list format (`--patch /etc/dsh/cordis.cloud.patch.yml`).
+
+- id: sandbox-policy
+  config:
+    mode: workspace-write
+    workspaceRoot: /workspace
+
+- id: workspace-controller
+  config:
+    documentsDirectory: /workspace
+
+- id: session-query-sqlite
+  config:
+    path: ':memory:'
+    openAt: never
+
+- insert:
+    - id: agent-gateway
+      name: dsh-plugin-agent-gateway

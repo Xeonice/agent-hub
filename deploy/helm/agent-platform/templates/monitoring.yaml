@@ -1,0 +1,381 @@
+{{- if .Values.monitoring.enabled }}
+{{- $promPvc := and .Values.monitoring.prometheusStorage .Values.monitoring.prometheusStorage.enabled }}
+{{- $ksmEnabled := not (and .Values.monitoring.kubeStateMetrics (eq (printf "%v" .Values.monitoring.kubeStateMetrics.enabled) "false")) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-platform-prometheus
+  labels:
+    app: agent-platform-prometheus
+    observability.agent-platform/layer: layer1-core
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-platform-prometheus
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/proxy", "nodes/metrics", "services", "endpoints", "pods"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor", "/metrics/resource"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-platform-prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-platform-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: agent-platform-prometheus
+    namespace: {{ .Release.Namespace }}
+---
+{{- if $promPvc }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agent-platform-prometheus-data
+  labels:
+    app: agent-platform-prometheus
+    observability.agent-platform/layer: layer1-core
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.monitoring.prometheusStorage.storageClassName }}
+  storageClassName: {{ .Values.monitoring.prometheusStorage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.monitoring.prometheusStorage.size | default "4Gi" }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-platform-prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    rule_files:
+      - "/etc/prometheus/rules/*.yml"
+
+    scrape_configs:
+      # Layer 3: Rust Control Plane business metrics + HTTP RED + WS tunnels
+      - job_name: "agent-platform-hub"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["agent-platform-hub.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.hub.service.port }}"]
+            labels:
+              service: "hub"
+              layer: "l3-control-plane"
+
+      # Layer 1 / 3: Standalone Agent Gateway (OTel GenAI TTFT/TPOT/Tokens/Cost)
+{{- if .Values.agentGateway.enabled }}
+{{- $agwMode := .Values.agentGateway.mode | default "external" }}
+{{- $agwStatsTarget := ternary .Values.agentGateway.external.statsTarget (printf "%s-agentgateway.%s.svc.cluster.local:%d" (include "agent-platform.fullname" .) .Release.Namespace (int (.Values.agentGateway.service.statsPort | default 15020))) (eq $agwMode "external") }}
+{{- if $agwStatsTarget }}
+      - job_name: "agent-platform-agentgateway"
+        metrics_path: /metrics
+        static_configs:
+          - targets: [{{ $agwStatsTarget | quote }}]
+            labels:
+              service: "agentgateway"
+              layer: "l3-genai"
+{{- end }}
+{{- end }}
+
+      # Layer 1: OpenKruise Sandbox Manager (claim/pause/resume histograms & quota breaker)
+      - job_name: "openkruise-sandbox-manager"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["sandbox-manager.{{ .Values.trafficPolicy.sandboxSystemNamespace }}.svc.cluster.local:8080"]
+            labels:
+              service: "sandbox-manager"
+              layer: "l1-sandbox"
+
+      # Layer 1: OpenKruise Sandbox Controller (WarmPool replicas & runtime abnormal checks)
+      - job_name: "openkruise-sandbox-controller"
+        scheme: https
+        metrics_path: /metrics
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ["sandbox-controller-manager-webhook-service.{{ .Values.trafficPolicy.sandboxSystemNamespace }}.svc.cluster.local:8443"]
+            labels:
+              service: "sandbox-controller"
+              layer: "l1-sandbox"
+
+      # Layer 2: kube-state-metrics (Pod OOMKilled / CrashLoopBackOff / Pending / PVC status)
+{{- if $ksmEnabled }}
+      - job_name: "kube-state-metrics"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["agent-platform-kube-state-metrics.{{ .Release.Namespace }}.svc.cluster.local:8080"]
+            labels:
+              service: "kube-state-metrics"
+              layer: "l2-k8s"
+{{- end }}
+
+      # Layer 1: Kubelet /metrics/resource (stable Pod & Container CPU/Memory with exact pod/namespace labels)
+      - job_name: "kubernetes-kubelet-resource"
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/${1}/proxy/metrics/resource
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+
+      # Layer 1: Kubelet /metrics (PVC volume disk & inode usage stats)
+      - job_name: "kubernetes-kubelet"
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/${1}/proxy/metrics
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: "(kubelet_volume_stats_.*|kubelet_running_pods|kubelet_running_containers|kubelet_pleg_relist_duration_seconds_.*)"
+            action: keep
+
+      # Layer 1: cAdvisor (CFS CPU throttling, filesystem IO, network bandwidth & OOM counters)
+      - job_name: "kubernetes-cadvisor"
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/${1}/proxy/metrics/cadvisor
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-platform-prometheus
+  labels:
+    app: agent-platform-prometheus
+    observability.agent-platform/layer: layer1-core
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  selector:
+    matchLabels:
+      app: agent-platform-prometheus
+  template:
+    metadata:
+      labels:
+        app: agent-platform-prometheus
+    spec:
+      serviceAccountName: agent-platform-prometheus
+      securityContext:
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: {{ .Values.monitoring.prometheusImage }}
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time={{ .Values.monitoring.prometheusRetention | default "15d" }}"
+            - "--web.enable-lifecycle"
+          ports:
+            - containerPort: 9090
+              name: http
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: rules
+              mountPath: /etc/prometheus/rules
+            - name: data
+              mountPath: /prometheus
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 160Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: agent-platform-prometheus-config
+        - name: rules
+          configMap:
+            name: agent-platform-prometheus-rules
+        - name: data
+          {{- if $promPvc }}
+          persistentVolumeClaim:
+            claimName: agent-platform-prometheus-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-platform-prometheus
+  labels:
+    app: agent-platform-prometheus
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090
+  selector:
+    app: agent-platform-prometheus
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-platform-grafana-provisioning
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://agent-platform-prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+        isDefault: true
+        editable: true
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: AgentPlatform
+        orgId: 1
+        folder: "Agent Hub"
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-platform-grafana
+  labels:
+    app: agent-platform-grafana
+    observability.agent-platform/layer: layer1-core
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-platform-grafana
+  template:
+    metadata:
+      labels:
+        app: agent-platform-grafana
+    spec:
+      containers:
+        - name: grafana
+          image: {{ .Values.monitoring.grafanaImage }}
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: {{ .Values.monitoring.grafanaAdminPassword | quote }}
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: {{ .Values.monitoring.grafanaAnonymousViewer | quote }}
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: Viewer
+            - name: GF_USERS_DEFAULT_THEME
+              value: dark
+            - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+              value: /var/lib/grafana/dashboards/l1-overview-slo.json
+          volumeMounts:
+            - name: provisioning-ds
+              mountPath: /etc/grafana/provisioning/datasources/datasources.yaml
+              subPath: datasources.yaml
+            - name: provisioning-ds
+              mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml
+              subPath: dashboards.yaml
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+      volumes:
+        - name: provisioning-ds
+          configMap:
+            name: agent-platform-grafana-provisioning
+        - name: dashboards
+          configMap:
+            name: agent-platform-grafana-dashboards
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-platform-grafana
+  labels:
+    app: agent-platform-grafana
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+  selector:
+    app: agent-platform-grafana
+{{- end }}

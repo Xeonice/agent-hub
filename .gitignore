@@ -1,6 +1,11 @@
 .DS_Store
 .env
 .env.local
+*.tgz
 website/node_modules
 website/dist
 website/tsconfig.tsbuildinfo
+clients/dsh-cloud-workspace/node_modules
+clients/dsh-cloud-workspace/lib
+clients/dsh-cloud-workspace/.standalone-stage
+deploy/helm/agent-platform/values-local.yaml

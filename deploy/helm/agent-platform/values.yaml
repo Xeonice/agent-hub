@@ -1,0 +1,170 @@
+environment: default
+
+postgres:
+  enabled: false
+  image: postgres:16-alpine
+  database: agent_platform
+  username: postgres
+  password: postgres
+  storageSize: 2Gi
+
+minio:
+  enabled: false
+  image: rustfs/rustfs:latest
+  accessKey: minioadmin
+  secretKey: minioadmin
+  storageSize: 4Gi
+
+hub:
+  enabled: true
+  replicaCount: 1
+  createSecret: false
+  existingSecret: agent-platform-hub-secrets
+  secretValues:
+    databaseUrl: ""
+    jwtSecret: ""
+    authDevToken: ""
+    e2bApiKey: ""
+    deepseekApiKey: ""
+    anthropicApiKey: ""
+  image:
+    repository: agent-platform/hub
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 3100
+  env:
+    storeMode: memory
+    hubPublicUrl: http://127.0.0.1:3100
+    hubInternalUrl: http://agent-platform-hub.default.svc.cluster.local:3100
+    e2bManagerUrl: http://sandbox-manager.sandbox-system.svc.cluster.local:8080
+    e2bGatewayUrl: http://sandbox-gateway.sandbox-system.svc.cluster.local:7788
+    e2bDefaultTemplate: dsh-base
+    dshSandboxPort: "3080"
+    maxSandboxesPerTenant: "5"
+    idlePauseMinutes: "10"
+    idleSweepIntervalSec: "60"
+    llmRateLimitRpm: "60"
+    workspaceStorageMode: memory
+    workspaceS3Endpoint: ""
+    workspaceS3Region: us-east-1
+    workspaceS3Bucket: agent-workspaces
+    workspaceS3ForcePathStyle: "true"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: false
+  className: ""
+  host: hub.local
+  annotations: {}
+  tls: []
+
+sandboxSet:
+  enabled: true
+  name: dsh-base
+  namespace: ""
+  replicas: 2
+  image: agent-platform/dsh-sandbox:v1
+  imagePullPolicy: IfNotPresent
+  command: []
+  runtimeClassName: ""
+  podLabels:
+    platform.dsh/role: sandbox
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+trafficPolicy:
+  enabled: true
+  # network-policy (standard K8s / Mac mini) | aliyun-enhanced (ACK + ACS)
+  mode: network-policy
+  sandboxSystemNamespace: sandbox-system
+  allowPublicHttpsEgress: true
+  blockedPrivateCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+
+monitoring:
+  enabled: false
+  prometheusImage: prom/prometheus:v2.55.1
+  prometheusRetention: 15d
+  prometheusStorage:
+    enabled: true
+    size: 4Gi
+    storageClassName: ""
+  grafanaImage: grafana/grafana:11.5.2
+  grafanaAdminPassword: admin
+  grafanaAnonymousViewer: "true"
+  kubeStateMetrics:
+    enabled: true
+    image: docker.io/bitnamilegacy/kube-state-metrics:2.14.0
+
+headlamp:
+  enabled: false
+  image: ghcr.io/headlamp-k8s/headlamp:v0.28.0
+  clusterRoleName: cluster-admin
+
+agentGateway:
+  enabled: false
+  # external (recommended: connect to standalone Agent Gateway service) | embedded (deploy inside this release)
+  mode: external
+  external:
+    internalUrl: ""
+    adminUrl: ""
+    statsTarget: ""
+    # Allowed CIDRs for sandbox TrafficPolicy egress (ONLY proxyPort is permitted; adminPort stays blocked)
+    allowedCidrs: []
+    # Optional K8s namespace when standalone Agent Gateway is deployed via its own Helm chart (e.g. `agent-gateway`)
+    namespace: ""
+  replicaCount: 1
+  image: cr.agentgateway.dev/agentgateway:v1.8.1
+  pullPolicy: IfNotPresent
+  initImage: rancher/mirrored-library-busybox:1.37.0
+  storageMode: hybrid
+  storageSize: 1Gi
+  # Leave empty to use PVC SQLite (/data/agentgateway.db); set postgresql://... for HA multi-replica
+  databaseUrl: ""
+  # none | optional | strict ("none" for private Tailscale/cluster networks so dsh needs ZERO key; "strict" for public endpoints)
+  authMode: none
+  sandboxApiKey: agw-sandbox-dev-key
+  localClientApiKey: agw-local-dev-key
+  createSecret: true
+  existingSecret: ""
+  secretValues:
+    sessionKey: ""
+    deepseekApiKey: ""
+    anthropicApiKey: ""
+    openaiApiKey: ""
+  service:
+    type: ClusterIP
+    proxyPort: 8088
+    adminPort: 15000
+    statsPort: 15020
+    readinessPort: 15021
+  baselineModels: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
