@@ -2,7 +2,7 @@
 
 **开源云端智能体沙箱控制面与管理平台** —— 采用彻底前后端分离架构，以 **Rust 控制面（`hub-server`）** 与 **React 纯静态控制台（`hub-console`）** 为核心，面向 OpenKruise / E2B 沙箱池提供毫秒级认领、双轨调度、零信任网络隔离与 S3 / OSS 工作区持久化能力。
 
-- **官网托管**：[Vercel](./vercel.json)（通过 Git Integration 自动构建发布，零配置导入）
+- **项目官网（Vercel）**：https://agent-hub-sigma-beryl.vercel.app
 - **开源协议**：GNU General Public License v3.0 ([GPL-3.0](./LICENSE))
 
 ---
