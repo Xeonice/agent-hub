@@ -2,7 +2,7 @@
 
 **开源云端智能体沙箱控制面与管理平台** —— 采用彻底前后端分离架构，以 **Rust 控制面（`hub-server`）** 与 **React 纯静态控制台（`hub-console`）** 为核心，面向 OpenKruise / E2B 沙箱池提供毫秒级认领、双轨调度、零信任网络隔离与 S3 / OSS 工作区持久化能力。
 
-- **项目官网**：https://xeonice.github.io/agent-hub/
+- **官网托管**：[Vercel](./vercel.json)（通过 Git Integration 自动构建发布，零配置导入）
 - **开源协议**：GNU General Public License v3.0 ([GPL-3.0](./LICENSE))
 
 ---
@@ -15,7 +15,7 @@
 | :--- | :--- | :--- | :--- |
 | [`hub-server/`](./hub-server) | 独立控制面后端与双轨调度器 | Rust · Axum · Tokio · SQLx · Tungstenite | https://github.com/Xeonice/hub-server |
 | [`hub-console/`](./hub-console) | 纯静态前端管理控制台（零 Node BFF） | React 19 · TypeScript · Vite 6 · Tailwind v4 · Nginx | https://github.com/Xeonice/hub-console |
-| [`website/`](./website) | 项目官网源码（GitHub Pages 自动构建发布） | React 19 · TypeScript · Vite 6 · Tailwind v4 | 本仓维护 |
+| [`website/`](./website) | 项目官网源码（Vercel 自动构建发布） | React 19 · TypeScript · Vite 6 · Tailwind v4 | 本仓维护 |
 | [`docs/`](./docs/architecture.md) | 架构设计、安全边界与云端部署说明 | Markdown | 本仓维护 |
 
 ---
@@ -95,6 +95,13 @@ make dev-site      # 启动项目官网本地预览 (:4173)
 ```bash
 make update
 ```
+
+### 5. 部署官网到 Vercel
+
+本仓根目录已提供 [`vercel.json`](./vercel.json)（同时 [`website/vercel.json`](./website/vercel.json) 兼容子目录导入）：
+
+- **Vercel Dashboard（推荐）**：在 Vercel 中导入 `Xeonice/agent-hub`，保持默认配置即可自动构建 `website/` 并绑定 Git 推送自动发布。
+- **Vercel CLI**：在仓库根目录执行 `npx vercel --prod` 即可发布。
 
 ---
 
