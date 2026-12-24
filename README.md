@@ -30,27 +30,38 @@
 ```mermaid
 flowchart TB
     Client["DSH Client / Hub Console v2.4 (Nginx SPA :3200)"]
-    Hub["Rust hub-server (:3100 · ~14 MiB RSS)<br/>Dual-Track Scheduler · Prometheus Aggregator · HTTP/WS Proxy"]
+    CP["control-plane (Ed25519 JWKS / RBAC / 凭证真源)"]
+    Hub["Rust hub-server (:3100 · 纯沙箱调度 / Mux Proxy / PromQL)"]
     Envoy["OpenKruise Envoy Sandbox Gateway (:7788)"]
-    PG[("PostgreSQL<br/>Sessions · Cold Events")]
-    S3[("S3 / RustFS / Aliyun OSS<br/>Workspace Snapshots")]
-    Obs["Prometheus + KSM + Grafana<br/>L1 Sandbox · L2 K8s/PVC · L3 GenAI (16 Rules)"]
-    GW["Standalone Agent Gateway (:8088)<br/>LLM · MCP · A2A (All Upstream Keys Hosted Here)"]
+    PG[("PostgreSQL (Sessions · Cold Events)")]
+    S3[("S3 / RustFS / Aliyun OSS (Workspace Snapshots)")]
+    Redis[("共享轻量 Redis (<1s 撤权黑名单)")]
+    Obs["Prometheus + KSM + Grafana (L1-L3 · 18 Rules)"]
+    Edge["第 1 层：统一出站 API 网关 (:8088 · Caddy / 未来 Envoy)"]
+    GW["第 2 层：Bifrost AI & MCP Gateway (127.0.0.1:8080)"]
+    Mem["第 2 层：viking-bridge (OpenViking 三域记忆)"]
+    FB["第 2 层：filebase (产物空间 / 预签名直传)"]
 
     subgraph Pool["OpenKruise SandboxSet WarmPool (Zero East-West TrafficPolicy)"]
-        S1["Sandbox Pod A<br/>dsh + envd"]
-        S2["Sandbox Pod B<br/>Busy-Forked Isolated Pod"]
+        S1["Sandbox Pod A (dsh + envd)"]
+        S2["Sandbox Pod B (Busy-Forked Isolated Pod)"]
     end
 
     Client -->|"REST / Telemetry / WS"| Hub
+    CP -.->|"JWKS & <1s 撤权"| Hub
     Hub --> PG
     Hub --> S3
+    Hub --> Redis
     Hub -.->|"PromQL / Alerts"| Obs
     Hub -->|"Claim / Proxy"| Envoy
     Envoy --> S1
     Envoy --> S2
-    S1 -.->|"Egress :8088 Only"| GW
-    S2 -.->|"Egress :8088 Only"| GW
+    S1 -.->|"Egress :8088 Only"| Edge
+    S2 -.->|"Egress :8088 Only"| Edge
+    Edge -->|"/v1/*, /mcp"| GW
+    Edge -->|"/memory/*"| Mem
+    Edge -->|"/filebase/*"| FB
+    GW -.->|":15020/metrics"| Obs
 ```
 
 ### 核心特性
@@ -61,8 +72,8 @@ flowchart TB
   - `reuse_workspace`：优先复用/唤醒绑定同一工作区卷的沙箱。
   - 全链路支持 `Idempotency-Key` 幂等去重，防止弱网重试产生孤儿 Pod。
 - **极致轻量与前后端彻底分离**：Rust 控制面生产镜像仅 ~37 MiB、常驻内存 ~10–14 MiB；前端控制台构建为纯静态 Nginx 镜像（原生 SVG 图表全量 gzip 仅 95 kB），无 Node.js 运行时依赖。
-- **L1–L3 三层可观测闭环**：Rust 控制面内置 1.5s 超时 + 5s 缓存的 Prometheus 聚合层与 OpenKruise Pod 映射，支持在 Hub Console 原生查看 WarmPool/SLO、Kubelet 容器资源、PVC 磁盘/Inode、GenAI TTFT/TPOT/Token/成本以及 16 条告警与 8 个采集探针状态，并支持一键跳转 Grafana 深度排障。
-- **零信任安全边界（无内置密钥 Vault）**：沙箱默认禁止东西向互访（Default-Deny `NetworkPolicy` / 阿里云 ACS `TrafficPolicy`），所有上游模型 API Key 均由独立 Agent Gateway 统一托管，Hub Console 与沙箱内均不保存明文密钥。
+- **L1–L3 三层可观测闭环**：Rust 控制面内置 1.5s 超时 + 5s 缓存的 Prometheus 聚合层与 OpenKruise Pod 映射，支持在 Hub Console 原生查看 WarmPool/SLO、Kubelet 容器资源、PVC 磁盘/Inode、GenAI TTFT/TPOT/Token/成本以及 **18 条分层告警**（含 `bifrost-gateway` 指标采集）与 8 个采集探针状态，并支持一键跳转 Grafana 深度排障。
+- **零信任安全边界与纯调度定位**：沙箱默认禁止东西向互访（Default-Deny `NetworkPolicy` / 阿里云 ACS `TrafficPolicy`），业务出站统一经第 1 层出站 API 网关（`:8088`）分发至 Bifrost（LLM + MCP）、`viking-bridge` 与 `filebase`，并按 Zero-Secret Sandbox 路线演进（结合 `control-plane` Ed25519 JWKS 与共享轻量 Redis `<1s` 秒级撤权）；所有上游密钥与凭证均托管于控制面/独立网关，Hub 无内置 LLM Vault 且保持纯沙箱调度定位。
 - **本地与云端零代码切换**：本地单机可跑 Colima k3s + RustFS，生产环境直接切换至阿里云 ACK + ACS Agent Sandbox + RDS PostgreSQL + 阿里云 OSS。
 
 ---
@@ -115,7 +126,8 @@ make update
 
 ## 文档导航
 
-- [系统架构与双轨调度详解](./docs/architecture.md)
+- [系统架构与双轨调度详解（v3.0 分层与零密钥沙箱设计）](./docs/architecture.md)
+- [`control-plane` 契约核对与 v1.1 修正清单](./docs/control-plane-handoff-review-v1.1.md)
 - [Rust 控制面 `hub-server` 说明](./hub-server/README.md)
 - [React 管理台 `hub-console` 说明](./hub-console/README.md)
 

@@ -6,7 +6,7 @@
 
 - insert:
     - id: cloud-workspace
-      name: /Users/douglasdong/orca/projects/agent-platform/packages/dsh-plugin-cloud-workspace/lib/index.js
+      name: ./clients/dsh-cloud-workspace/lib/index.js
       config:
         hubUrl: !!js "process.env.CLOUD_HUB_URL || 'http://127.0.0.1:3100'"
         userToken: !!js "process.env.CLOUD_USER_TOKEN || 'dev-user-token'"

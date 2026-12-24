@@ -325,6 +325,11 @@ export class CloudWorkspaceBridge {
   private readonly sessionSummaries = new Map<string, NativeSessionSummary>();
   private readonly controlProjections = new Map<string, unknown>();
   private readonly pendingWaterfalls = new Map<string, PendingCloudWaterfall>();
+  private readonly modelsUpdatedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly syncGatewayInflight = new Map<string, Promise<boolean>>();
+  private readonly lastGatewaySyncAt = new Map<string, number>();
+  private readonly modelCatalogInflight = new Map<string, Promise<CloudModelCatalog>>();
+  private readonly modelCatalogCache = new Map<string, { at: number; value: CloudModelCatalog }>();
   private cloudLlmProviders: CloudLlmProviderView[] = [];
 
   private readonly workspaceListeners = new Set<(frame: WorkspaceFollowBroadcast) => void>();
@@ -476,6 +481,27 @@ export class CloudWorkspaceBridge {
       this.pendingWaterfalls.delete(cloudEventId);
       this.emitEvent({ type: "cancel", eventId: cloudEventId });
     }
+  }
+
+  private stopSandboxFeeds(hubSessionId: string): void {
+    const ac = this.feedControllers.get(hubSessionId);
+    if (ac) {
+      ac.abort();
+      this.feedControllers.delete(hubSessionId);
+    }
+    const link = this.links.get(hubSessionId);
+    if (link) {
+      link.dispose();
+      this.links.delete(hubSessionId);
+    }
+    this.clearPendingWaterfallsForSandbox(hubSessionId);
+    const timer = this.modelsUpdatedTimers.get(hubSessionId);
+    if (timer) {
+      clearTimeout(timer);
+      this.modelsUpdatedTimers.delete(hubSessionId);
+    }
+    this.lastGatewaySyncAt.delete(hubSessionId);
+    this.modelCatalogCache.delete(hubSessionId);
   }
 
   private emitWorkspace(frame: WorkspaceFollowBroadcast): void {
@@ -682,6 +708,13 @@ export class CloudWorkspaceBridge {
         }
       }
 
+      const runningIds = new Set(runningSandboxes.map((s) => s.sessionId));
+      for (const id of new Set([...this.feedControllers.keys(), ...this.links.keys()])) {
+        if (!runningIds.has(id)) {
+          this.stopSandboxFeeds(id);
+        }
+      }
+
       // Pull live `session/list` from running sandboxes and fold into their target workspace
       // (user-registered named repo workspace or the single clean `☁️ 云端` workspace).
       await Promise.all(
@@ -773,11 +806,17 @@ export class CloudWorkspaceBridge {
 
     // 1. Subscribe to cloud sandbox's `session/control`
     void (async () => {
+      let backoffMs = 3_000;
+      let consecutiveFailures = 0;
       while (!ac.signal.aborted && !this.disposed) {
+        let receivedFrame = false;
         try {
           const stream = await link.openStream("session/control", { args: {} }, undefined, ac.signal);
           for await (const rawFrame of stream) {
             if (ac.signal.aborted) break;
+            receivedFrame = true;
+            backoffMs = 3_000;
+            consecutiveFailures = 0;
             if (!rawFrame || typeof rawFrame !== "object") continue;
             const frame = rawFrame as Record<string, unknown>;
             if (frame.type === "baseline" && frame.value && typeof frame.value === "object") {
@@ -819,20 +858,38 @@ export class CloudWorkspaceBridge {
             }
           }
         } catch {
-          // reconnect with gentle backoff if sandbox is still active
+          // reconnect with backoff if sandbox is still active
         }
         if (ac.signal.aborted || this.disposed) break;
-        await new Promise((r) => setTimeout(r, 3_000));
+        if (!receivedFrame) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 2) {
+            void this.syncFromHub({ force: false }).catch(() => {});
+          }
+        } else {
+          backoffMs = 3_000;
+          consecutiveFailures = 0;
+        }
+        await new Promise((r) => setTimeout(r, backoffMs));
+        if (!receivedFrame) {
+          backoffMs = Math.min(backoffMs * 2, 30_000);
+        }
       }
     })();
 
     // 2. Subscribe to cloud sandbox's `$events` (notifications + approval/user-questions waterfalls)
     void (async () => {
+      let backoffMs = 3_000;
+      let consecutiveFailures = 0;
       while (!ac.signal.aborted && !this.disposed) {
+        let receivedFrame = false;
         try {
           const stream = await link.openStream("$events", { args: {} }, undefined, ac.signal, { raw: true });
           for await (const rawFrame of stream) {
             if (ac.signal.aborted) break;
+            receivedFrame = true;
+            backoffMs = 3_000;
+            consecutiveFailures = 0;
             if (!rawFrame || typeof rawFrame !== "object") continue;
             const frame = rawFrame as Record<string, unknown>;
             if (frame.type === "ready" && typeof frame.clientId === "string") {
@@ -842,13 +899,19 @@ export class CloudWorkspaceBridge {
             if (frame.type === "emit" && typeof frame.event === "string" && Array.isArray(frame.args)) {
               const eventName = frame.event;
               // Isolate cloud sandbox model/settings/credential notifications so they never
-              // cause local sessions to reload, and instead notify cloud model directories.
+              // cause local sessions to reload, and debounce per sandbox to prevent event storms.
               if (CLOUD_MODEL_EVENTS.has(eventName)) {
-                this.emitEvent({
-                  type: "emit",
-                  event: "cloud-workspace/models-updated",
-                  args: [{ hubSessionId, sourceEvent: eventName }],
-                });
+                this.modelCatalogCache.delete(hubSessionId);
+                const prevTimer = this.modelsUpdatedTimers.get(hubSessionId);
+                if (prevTimer) clearTimeout(prevTimer);
+                const timer = setTimeout(() => {
+                  this.modelsUpdatedTimers.delete(hubSessionId);
+                  if (!ac.signal.aborted && !this.disposed) {
+                    this.notifyCloudModelsUpdated(hubSessionId);
+                  }
+                }, 800);
+                timer.unref?.();
+                this.modelsUpdatedTimers.set(hubSessionId, timer);
                 continue;
               }
               let rewrittenArgs: unknown[];
@@ -913,7 +976,19 @@ export class CloudWorkspaceBridge {
           this.clearPendingWaterfallsForSandbox(hubSessionId);
         }
         if (ac.signal.aborted || this.disposed) break;
-        await new Promise((r) => setTimeout(r, 3_000));
+        if (!receivedFrame) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 2) {
+            void this.syncFromHub({ force: false }).catch(() => {});
+          }
+        } else {
+          backoffMs = 3_000;
+          consecutiveFailures = 0;
+        }
+        await new Promise((r) => setTimeout(r, backoffMs));
+        if (!receivedFrame) {
+          backoffMs = Math.min(backoffMs * 2, 30_000);
+        }
       }
     })();
   }
@@ -1108,6 +1183,11 @@ export class CloudWorkspaceBridge {
    * cloud sessions refresh their Agent Gateway model picker without disturbing local sessions.
    */
   notifyCloudModelsUpdated(hubSessionId?: string): void {
+    if (hubSessionId) {
+      this.modelCatalogCache.delete(hubSessionId);
+    } else {
+      this.modelCatalogCache.clear();
+    }
     this.emitEvent({
       type: "emit",
       event: "cloud-workspace/models-updated",
@@ -1119,33 +1199,58 @@ export class CloudWorkspaceBridge {
    * Triggers an immediate live sync of `dsh-plugin-agent-gateway` inside a running cloud sandbox
    * via Hub's reverse proxy (`POST /sessions/:hubSessionId/api/agent-gateway`).
    */
-  async triggerSandboxAgentGatewaySync(hubSessionId: string, signal?: AbortSignal): Promise<boolean> {
-    const { hubUrl, userToken } = this.getSettings();
-    const url = `${hubUrl.replace(/\/+$/, "")}/sessions/${encodeURIComponent(hubSessionId)}/api/agent-gateway`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_000);
-    const onParentAbort = () => controller.abort();
-    signal?.addEventListener("abort", onParentAbort, { once: true });
-    try {
-      const res = await this.fetchImpl(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${userToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "sync" }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        this.notifyCloudModelsUpdated(hubSessionId);
-      }
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onParentAbort);
+  async triggerSandboxAgentGatewaySync(
+    hubSessionId: string,
+    signal?: AbortSignal,
+    options?: { notify?: boolean; force?: boolean },
+  ): Promise<boolean> {
+    const notify = options?.notify ?? true;
+    const force = options?.force ?? false;
+    const existing = this.syncGatewayInflight.get(hubSessionId);
+    if (existing) {
+      return existing;
     }
+    const lastAt = this.lastGatewaySyncAt.get(hubSessionId) ?? 0;
+    if (!force && Date.now() - lastAt < 15_000) {
+      return false;
+    }
+    this.lastGatewaySyncAt.set(hubSessionId, Date.now());
+
+    const run = (async () => {
+      const { hubUrl, userToken } = this.getSettings();
+      const url = `${hubUrl.replace(/\/+$/, "")}/sessions/${encodeURIComponent(hubSessionId)}/api/agent-gateway`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5_000);
+      const onParentAbort = () => controller.abort();
+      signal?.addEventListener("abort", onParentAbort, { once: true });
+      try {
+        const res = await this.fetchImpl(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${userToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ action: "sync" }),
+          signal: controller.signal,
+        });
+        if (res.ok && notify) {
+          this.notifyCloudModelsUpdated(hubSessionId);
+        }
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onParentAbort);
+      }
+    })().finally(() => {
+      if (this.syncGatewayInflight.get(hubSessionId) === run) {
+        this.syncGatewayInflight.delete(hubSessionId);
+      }
+    });
+
+    this.syncGatewayInflight.set(hubSessionId, run);
+    return run;
   }
 
   private resolveTargetHubSessionId(sessionId?: string): string | undefined {
@@ -1195,118 +1300,140 @@ export class CloudWorkspaceBridge {
    *  - Falls back cleanly to Hub `/api/llm/gateway` + `/api/llm/providers` if the sandbox is
    *    still booting or idle.
    */
-  async getCloudModelCatalog(sessionId?: string, signal?: AbortSignal): Promise<CloudModelCatalog> {
-    const router = this.createRouter();
+  async getCloudModelCatalog(sessionId?: string, _signal?: AbortSignal): Promise<CloudModelCatalog> {
     const targetHubId = this.resolveTargetHubSessionId(sessionId);
-
-    const [gatewayStatus, cloudLlmRes, initialSandboxCatalog] = await Promise.all([
-      router.getAgentGatewayStatus().catch(() => null),
-      router.listLlmProviders().catch(() => null),
-      targetHubId ? this.fetchSandboxRawModelCatalog(targetHubId, signal) : Promise.resolve(null),
-    ]);
-
-    if (cloudLlmRes?.providers) {
-      this.cloudLlmProviders = cloudLlmRes.providers;
+    const cacheKey = targetHubId ?? "__default__";
+    const cached = this.modelCatalogCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 5_000) {
+      return cached.value;
     }
-    const cloudProviders = cloudLlmRes?.providers ?? this.cloudLlmProviders;
-    const explicitCloudProviderIds = new Set(
-      cloudProviders
-        .filter((p) => p.enabled && p.hasApiKey && p.models.length > 0)
-        .map((p) => p.id),
-    );
+    const inflight = this.modelCatalogInflight.get(cacheKey);
+    if (inflight) {
+      return inflight;
+    }
 
-    const liveGwIds = new Set(
-      (gatewayStatus?.healthy ? gatewayStatus.models ?? [] : [])
-        .filter((m) => isCallableModelId(m?.id))
-        .map((m) => m.id.trim()),
-    );
+    const run = (async (): Promise<CloudModelCatalog> => {
+      const router = this.createRouter();
+      const [gatewayStatus, cloudLlmRes, initialSandboxCatalog] = await Promise.all([
+        router.getAgentGatewayStatus().catch(() => null),
+        router.listLlmProviders().catch(() => null),
+        targetHubId ? this.fetchSandboxRawModelCatalog(targetHubId) : Promise.resolve(null),
+      ]);
 
-    let sandboxCatalog = initialSandboxCatalog;
-
-    // If the running sandbox's `agent-gateway` group lags behind Hub's live Agent Gateway
-    // (for example, right after boot or right after adding a new provider in Agent Gateway UI),
-    // trigger an immediate in-sandbox sync and re-read once.
-    if (targetHubId && liveGwIds.size > 0) {
-      const sbGwGroup = sandboxCatalog?.groups?.find((g) => g.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID);
-      const sbGwIds = new Set(
-        (sbGwGroup?.models ?? []).filter((m) => isCallableModelId(m?.id)).map((m) => m.id.trim()),
+      if (cloudLlmRes?.providers) {
+        this.cloudLlmProviders = cloudLlmRes.providers;
+      }
+      const cloudProviders = cloudLlmRes?.providers ?? this.cloudLlmProviders;
+      const explicitCloudProviderIds = new Set(
+        cloudProviders
+          .filter((p) => p.enabled && p.hasApiKey && p.models.length > 0)
+          .map((p) => p.id),
       );
-      let drifted = sbGwIds.size !== liveGwIds.size;
-      if (!drifted) {
-        for (const id of liveGwIds) {
-          if (!sbGwIds.has(id)) {
-            drifted = true;
-            break;
-          }
-        }
-      }
-      if (drifted) {
-        const synced = await this.triggerSandboxAgentGatewaySync(targetHubId, signal);
-        if (synced) {
-          const refreshed = await this.fetchSandboxRawModelCatalog(targetHubId, signal);
-          if (refreshed) sandboxCatalog = refreshed;
-        }
-      }
-    }
 
-    if (sandboxCatalog && Array.isArray(sandboxCatalog.groups)) {
-      const groups: CloudModelProviderGroup[] = [];
-      for (const group of sandboxCatalog.groups) {
-        if (!group || typeof group.id !== "string") continue;
-        const isGw = group.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID;
-        const isExplicitCloud = explicitCloudProviderIds.has(group.id);
-        if (!isGw && !isExplicitCloud) continue;
+      const liveGwIds = new Set(
+        (gatewayStatus?.healthy ? gatewayStatus.models ?? [] : [])
+          .filter((m) => isCallableModelId(m?.id))
+          .map((m) => m.id.trim()),
+      );
 
-        const rawModels: readonly CloudModelCatalogModel[] = Array.isArray(group.models) ? group.models : [];
-        const cleanModels = rawModels.filter((m) => isCallableModelId(m?.id));
-        if (cleanModels.length === 0) continue;
+      let sandboxCatalog = initialSandboxCatalog;
 
-        groups.push({
-          id: group.id,
-          name: isGw
-            ? CLOUD_AGENT_GATEWAY_DISPLAY_NAME
-            : group.name.startsWith("☁️")
-              ? group.name
-              : `☁️ ${group.name}`,
-          models: cleanModels,
-        });
-      }
-
-      // If Hub reports live gateway models that the sandbox still hasn't reflected,
-      // merge/overlay from Hub so the picker reflects Agent Gateway accurately.
-      if (groups.length > 0) {
-        const hasGwGroup = groups.some((g) => g.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID);
-        if (!hasGwGroup && liveGwIds.size > 0) {
-          const gwOnly = buildCloudCatalogFromHub(gatewayStatus, [], null);
-          if (gwOnly.groups.length > 0) {
-            groups.unshift(gwOnly.groups[0]!);
-          }
-        }
-
-        const failures = (Array.isArray(sandboxCatalog.failures) ? sandboxCatalog.failures : []).filter(
-          (f) => f && (f.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID || explicitCloudProviderIds.has(f.id)),
+      // Only sync drift when the sandbox actually responded to `session/modelCatalog`;
+      // if the sandbox RPC timed out/errored (`null`), skip syncing and fall back to Hub.
+      if (targetHubId && liveGwIds.size > 0 && sandboxCatalog !== null) {
+        const sbGwGroup = sandboxCatalog.groups?.find((g) => g.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID);
+        const sbGwIds = new Set(
+          (sbGwGroup?.models ?? []).filter((m) => isCallableModelId(m?.id)).map((m) => m.id.trim()),
         );
-
-        const sbDefault = sandboxCatalog.default;
-        const defaultValid =
-          sbDefault &&
-          groups.some(
-            (g) => g.id === sbDefault.provider && g.models.some((m) => m.id === sbDefault.model),
-          );
-        const def = defaultValid
-          ? { ...sbDefault }
-          : { provider: groups[0]!.id, model: groups[0]!.models[0]!.id };
-
-        return {
-          default: def,
-          routableProviders: groups.map((g) => g.id),
-          groups,
-          failures,
-        };
+        let drifted = sbGwIds.size !== liveGwIds.size;
+        if (!drifted) {
+          for (const id of liveGwIds) {
+            if (!sbGwIds.has(id)) {
+              drifted = true;
+              break;
+            }
+          }
+        }
+        if (drifted) {
+          const synced = await this.triggerSandboxAgentGatewaySync(targetHubId, undefined, { notify: false });
+          if (synced) {
+            const refreshed = await this.fetchSandboxRawModelCatalog(targetHubId);
+            if (refreshed) sandboxCatalog = refreshed;
+          }
+        }
       }
-    }
 
-    return buildCloudCatalogFromHub(gatewayStatus, cloudProviders, cloudLlmRes?.defaultSelection);
+      if (sandboxCatalog && Array.isArray(sandboxCatalog.groups)) {
+        const groups: CloudModelProviderGroup[] = [];
+        for (const group of sandboxCatalog.groups) {
+          if (!group || typeof group.id !== "string") continue;
+          const isGw = group.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID;
+          const isExplicitCloud = explicitCloudProviderIds.has(group.id);
+          if (!isGw && !isExplicitCloud) continue;
+
+          const rawModels: readonly CloudModelCatalogModel[] = Array.isArray(group.models) ? group.models : [];
+          const cleanModels = rawModels.filter((m) => isCallableModelId(m?.id));
+          if (cleanModels.length === 0) continue;
+
+          groups.push({
+            id: group.id,
+            name: isGw
+              ? CLOUD_AGENT_GATEWAY_DISPLAY_NAME
+              : group.name.startsWith("☁️")
+                ? group.name
+                : `☁️ ${group.name}`,
+            models: cleanModels,
+          });
+        }
+
+        // If Hub reports live gateway models that the sandbox still hasn't reflected,
+        // merge/overlay from Hub so the picker reflects Agent Gateway accurately.
+        if (groups.length > 0) {
+          const hasGwGroup = groups.some((g) => g.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID);
+          if (!hasGwGroup && liveGwIds.size > 0) {
+            const gwOnly = buildCloudCatalogFromHub(gatewayStatus, [], null);
+            if (gwOnly.groups.length > 0) {
+              groups.unshift(gwOnly.groups[0]!);
+            }
+          }
+
+          const failures = (Array.isArray(sandboxCatalog.failures) ? sandboxCatalog.failures : []).filter(
+            (f) => f && (f.id === CLOUD_AGENT_GATEWAY_PROVIDER_ID || explicitCloudProviderIds.has(f.id)),
+          );
+
+          const sbDefault = sandboxCatalog.default;
+          const defaultValid =
+            sbDefault &&
+            groups.some(
+              (g) => g.id === sbDefault.provider && g.models.some((m) => m.id === sbDefault.model),
+            );
+          const def = defaultValid
+            ? { ...sbDefault }
+            : { provider: groups[0]!.id, model: groups[0]!.models[0]!.id };
+
+          return {
+            default: def,
+            routableProviders: groups.map((g) => g.id),
+            groups,
+            failures,
+          };
+        }
+      }
+
+      return buildCloudCatalogFromHub(gatewayStatus, cloudProviders, cloudLlmRes?.defaultSelection);
+    })()
+      .then((catalog) => {
+        this.modelCatalogCache.set(cacheKey, { at: Date.now(), value: catalog });
+        return catalog;
+      })
+      .finally(() => {
+        if (this.modelCatalogInflight.get(cacheKey) === run) {
+          this.modelCatalogInflight.delete(cacheKey);
+        }
+      });
+
+    this.modelCatalogInflight.set(cacheKey, run);
+    return run;
   }
 
   /**
@@ -1461,17 +1588,7 @@ export class CloudWorkspaceBridge {
    */
   notifyHubSessionMutated(hubSessionId: string, action: "pause" | "resume" | "delete"): void {
     if (action === "pause" || action === "delete") {
-      const ac = this.feedControllers.get(hubSessionId);
-      if (ac) {
-        ac.abort();
-        this.feedControllers.delete(hubSessionId);
-      }
-      const link = this.links.get(hubSessionId);
-      if (link) {
-        link.dispose();
-        this.links.delete(hubSessionId);
-      }
-      this.clearPendingWaterfallsForSandbox(hubSessionId);
+      this.stopSandboxFeeds(hubSessionId);
     }
     for (const entry of this.workspaces.values()) {
       if (entry.hubSessionId === hubSessionId) {
@@ -1496,6 +1613,12 @@ export class CloudWorkspaceBridge {
       clearInterval(this.syncTimer);
       this.syncTimer = null;
     }
+    for (const timer of this.modelsUpdatedTimers.values()) clearTimeout(timer);
+    this.modelsUpdatedTimers.clear();
+    this.syncGatewayInflight.clear();
+    this.lastGatewaySyncAt.clear();
+    this.modelCatalogInflight.clear();
+    this.modelCatalogCache.clear();
     for (const ac of this.feedControllers.values()) ac.abort();
     this.feedControllers.clear();
     for (const link of this.links.values()) link.dispose();

@@ -105,6 +105,37 @@ spec:
               value: {{ .Values.hub.env.workspaceS3Bucket | default "agent-workspaces" | quote }}
             - name: WORKSPACE_S3_FORCE_PATH_STYLE
               value: {{ .Values.hub.env.workspaceS3ForcePathStyle | default "true" | quote }}
+            - name: CP_AUTH_MODE
+              value: {{ .Values.hub.env.cpAuthMode | default "dual" | quote }}
+            {{- if .Values.hub.env.cpInternalUrl }}
+            - name: CP_INTERNAL_URL
+              value: {{ .Values.hub.env.cpInternalUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.cpPublicUrl }}
+            - name: CP_PUBLIC_URL
+              value: {{ .Values.hub.env.cpPublicUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.cpJwksUrl }}
+            - name: CP_JWKS_URL
+              value: {{ .Values.hub.env.cpJwksUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.cpAuditIngestUrl }}
+            - name: CP_AUDIT_INGEST_URL
+              value: {{ .Values.hub.env.cpAuditIngestUrl | quote }}
+            {{- end }}
+            {{- if .Values.hub.env.egressGatewayInternalUrl }}
+            - name: EGRESS_GATEWAY_INTERNAL_URL
+              value: {{ .Values.hub.env.egressGatewayInternalUrl | quote }}
+            {{- end }}
+            - name: ZERO_SECRET_SANDBOX
+              value: {{ .Values.hub.env.zeroSecretSandbox | default "false" | quote }}
+            {{- if .Values.redis.externalUrl }}
+            - name: REDIS_URL
+              value: {{ .Values.redis.externalUrl | quote }}
+            {{- else if .Values.redis.enabled }}
+            - name: REDIS_URL
+              value: {{ printf "redis://%s-redis.%s.svc.cluster.local:6379" (include "agent-platform.fullname" .) .Release.Namespace | quote }}
+            {{- end }}
             {{- if .Values.agentGateway.enabled }}
             {{- $agwMode := .Values.agentGateway.mode | default "external" }}
             {{- $agwDefaultInternal := printf "http://%s-agentgateway.%s.svc.cluster.local:%d" (include "agent-platform.fullname" .) .Release.Namespace (int (.Values.agentGateway.service.proxyPort | default 8088)) }}
@@ -157,6 +188,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.hub.existingSecret }}
                   key: AUTH_DEV_TOKEN
+                  optional: true
+            - name: CP_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret }}
+                  key: CP_SERVICE_KEY
                   optional: true
             - name: E2B_API_KEY
               valueFrom:

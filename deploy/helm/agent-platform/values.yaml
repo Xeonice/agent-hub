@@ -15,6 +15,19 @@ minio:
   secretKey: minioadmin
   storageSize: 4Gi
 
+redis:
+  enabled: false
+  externalUrl: ""
+  image: redis:7-alpine
+  maxMemory: 64mb
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 96Mi
+
 hub:
   enabled: true
   replicaCount: 1
@@ -24,6 +37,7 @@ hub:
     databaseUrl: ""
     jwtSecret: ""
     authDevToken: ""
+    cpServiceKey: ""
     e2bApiKey: ""
     deepseekApiKey: ""
     anthropicApiKey: ""
@@ -51,6 +65,13 @@ hub:
     workspaceS3Region: us-east-1
     workspaceS3Bucket: agent-workspaces
     workspaceS3ForcePathStyle: "true"
+    cpAuthMode: dual
+    cpInternalUrl: ""
+    cpPublicUrl: ""
+    cpJwksUrl: ""
+    cpAuditIngestUrl: ""
+    egressGatewayInternalUrl: ""
+    zeroSecretSandbox: "false"
   resources:
     requests:
       cpu: 100m

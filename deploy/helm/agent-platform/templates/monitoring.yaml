@@ -74,17 +74,17 @@ data:
               service: "hub"
               layer: "l3-control-plane"
 
-      # Layer 1 / 3: Standalone Agent Gateway (OTel GenAI TTFT/TPOT/Tokens/Cost)
+      # Layer 1 / 3: Standalone Bifrost AI & MCP Gateway (TTFT/TPOT/Tokens/Cost/MCP)
 {{- if .Values.agentGateway.enabled }}
 {{- $agwMode := .Values.agentGateway.mode | default "external" }}
 {{- $agwStatsTarget := ternary .Values.agentGateway.external.statsTarget (printf "%s-agentgateway.%s.svc.cluster.local:%d" (include "agent-platform.fullname" .) .Release.Namespace (int (.Values.agentGateway.service.statsPort | default 15020))) (eq $agwMode "external") }}
 {{- if $agwStatsTarget }}
-      - job_name: "agent-platform-agentgateway"
+      - job_name: "bifrost-gateway"
         metrics_path: /metrics
         static_configs:
           - targets: [{{ $agwStatsTarget | quote }}]
             labels:
-              service: "agentgateway"
+              service: "bifrost-gateway"
               layer: "l3-genai"
 {{- end }}
 {{- end }}

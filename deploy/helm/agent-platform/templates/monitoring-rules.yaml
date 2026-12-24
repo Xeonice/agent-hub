@@ -158,23 +158,43 @@ data:
               summary: "Tenant {{`{{ $labels.tenant_id }}`}} sandbox quota >= 90%"
               description: "Tenant {{`{{ $labels.tenant_id }}`}} is at {{`{{ $value | humanizePercentage }}`}} concurrent sandbox quota."
 
-          - alert: AgentGatewayDown
-            expr: up{job="agent-platform-agentgateway"} == 0
+          - alert: BifrostGatewayDown
+            expr: up{job="bifrost-gateway"} == 0
             for: 1m
             labels:
               severity: critical
               layer: l3-genai
             annotations:
-              summary: "Central Agent Gateway is DOWN"
-              description: "Prometheus cannot scrape agentgateway stats target for >1m."
+              summary: "Standalone Bifrost Gateway is DOWN"
+              description: "Prometheus cannot scrape bifrost-gateway /metrics target for >1m."
 
-          - alert: AgentGatewayTTFTLatencyHigh
-            expr: histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[5m]))) > 10
+          - alert: BifrostTTFTLatencyHigh
+            expr: histogram_quantile(0.95, sum by (le, model) (rate(bifrost_stream_first_token_latency_seconds_bucket[5m]))) > 10
             for: 3m
             labels:
               severity: warning
               layer: l3-genai
             annotations:
-              summary: "LLM TTFT P95 > 10s for {{`{{ $labels.gen_ai_request_model }}`}}"
-              description: "Model {{`{{ $labels.gen_ai_request_model }}`}} P95 time-to-first-token reached {{`{{ printf \"%.2f\" $value }}`}}s."
+              summary: "LLM TTFT P95 > 10s for {{`{{ $labels.model }}`}}"
+              description: "Model {{`{{ $labels.model }}`}} P95 time-to-first-token reached {{`{{ printf \"%.2f\" $value }}`}}s."
+
+          - alert: BifrostUpstreamErrorRateHigh
+            expr: (sum(rate(bifrost_error_requests_total[5m])) / clamp_min(sum(rate(bifrost_upstream_requests_total{model!=""}[5m])), 0.001)) > 0.1
+            for: 3m
+            labels:
+              severity: warning
+              layer: l3-genai
+            annotations:
+              summary: "Bifrost upstream error rate > 10%"
+              description: "Upstream LLM failure ratio reached {{`{{ $value | humanizePercentage }}`}} over 5m."
+
+          - alert: BifrostMcpToolLatencyHigh
+            expr: histogram_quantile(0.95, sum by (le, mcp_client, mcp_tool_name) (rate(bifrost_mcp_client_operation_duration_seconds_bucket[5m]))) > 15
+            for: 3m
+            labels:
+              severity: warning
+              layer: l3-genai
+            annotations:
+              summary: "MCP tool {{`{{ $labels.mcp_client }}`}}/{{`{{ $labels.mcp_tool_name }}`}} P95 > 15s"
+              description: "Bifrost MCP tool call P95 duration reached {{`{{ printf \"%.2f\" $value }}`}}s."
 {{- end }}

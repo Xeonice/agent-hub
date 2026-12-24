@@ -873,3 +873,271 @@ test("forwardEventResult unwraps { args } envelope, preserves exact keys, replay
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("getCloudModelCatalog coalesces concurrent calls, suppresses echo events on drift sync, and skips sync when sandbox returns HTTP 500", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-catalog-singleflight-"));
+  const statePath = join(dir, "bridge-state.json");
+  const cloudSessionId = encodeCloudSessionId("s_hub_sf", "session-sf-1");
+
+  let failCatalogRpc = false;
+  let modelCatalogRpcCount = 0;
+  let gatewaySyncCount = 0;
+  let releaseRpc!: () => void;
+  let rpcGate: Promise<void> | null = new Promise<void>((r) => {
+    releaseRpc = r;
+  });
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+
+    if (url === "http://hub.test:3100/api/llm/gateway") {
+      return Response.json({
+        enabled: true,
+        healthy: true,
+        publicProxyUrl: "http://127.0.0.1:8088",
+        internalProxyUrl: "http://agentgateway:8088",
+        uiPublicUrl: "http://127.0.0.1:15000",
+        endpoints: {
+          openaiBaseUrl: "http://127.0.0.1:8088/v1",
+          anthropicBaseUrl: "http://127.0.0.1:8088",
+          mcpUrl: "http://127.0.0.1:8088/mcp",
+        },
+        models: [
+          { id: "deepseek/deepseek-v4.1-flash-1017", ownedBy: "venus" },
+          { id: "moonshot/kimi-k3", ownedBy: "venus" },
+        ],
+      });
+    }
+
+    if (url === "http://hub.test:3100/api/llm/providers") {
+      return Response.json({ providers: [], defaultSelection: null });
+    }
+
+    if (url === "http://hub.test:3100/sessions/s_hub_sf/api/agent-gateway" && init?.method === "POST") {
+      gatewaySyncCount += 1;
+      return Response.json({ ok: true });
+    }
+
+    if (url === "http://hub.test:3100/sessions/s_hub_sf/api/session/modelCatalog") {
+      modelCatalogRpcCount += 1;
+      if (rpcGate) {
+        const g = rpcGate;
+        rpcGate = null;
+        await g;
+      }
+      if (failCatalogRpc) {
+        return new Response("internal error", { status: 500 });
+      }
+      return Response.json({
+        type: "server-response",
+        rpcId: body.rpcId,
+        result: {
+          ok: true,
+          value: {
+            default: { provider: "agent-gateway", model: "deepseek/deepseek-v4.1-flash-1017" },
+            routableProviders: ["agent-gateway"],
+            groups: [
+              {
+                id: "agent-gateway",
+                name: "Agent Gateway",
+                models:
+                  gatewaySyncCount > 0
+                    ? [
+                        { id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash" },
+                        { id: "moonshot/kimi-k3", name: "Kimi K3" },
+                      ]
+                    : [{ id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash" }],
+              },
+            ],
+            failures: [],
+          },
+        },
+      });
+    }
+
+    return Response.json({ sessions: [], workspaces: [] });
+  };
+
+  const bridge = new CloudWorkspaceBridge({
+    getSettings: () => ({ hubUrl: "http://hub.test:3100", userToken: "tok" }),
+    statePath,
+    fetchImpl: mockFetch,
+    disableAutoSync: true,
+  });
+  bridge.ensureSandboxFeeds = () => {};
+
+  const emittedEvents: Array<Record<string, unknown>> = [];
+  const offEvents = bridge.onEventFrame((frame) => emittedEvents.push(frame));
+
+  try {
+    // 1. Fire 10 concurrent getCloudModelCatalog() calls while first RPC is in-flight
+    const pending = Array.from({ length: 10 }, () => bridge.getCloudModelCatalog(cloudSessionId));
+    await new Promise((r) => setTimeout(r, 20));
+    releaseRpc();
+    const results = await Promise.all(pending);
+
+    // 1 initial RPC + 1 post-drift-sync refresh RPC = 2 total (NOT 20), and only 1 agent-gateway sync
+    assert.equal(modelCatalogRpcCount, 2);
+    assert.equal(gatewaySyncCount, 1);
+    assert.equal(results.length, 10);
+    for (const r of results) {
+      assert.deepEqual(
+        r.groups[0]?.models.map((m) => m.id),
+        ["deepseek/deepseek-v4.1-flash-1017", "moonshot/kimi-k3"],
+      );
+    }
+    // Drift sync inside getCloudModelCatalog must NOT emit echo `cloud-workspace/models-updated` events
+    assert.equal(
+      emittedEvents.some((e) => e.event === "cloud-workspace/models-updated"),
+      false,
+    );
+
+    // 2. When sandbox session/modelCatalog fails (HTTP 500 -> null), do NOT trigger POST /api/agent-gateway
+    failCatalogRpc = true;
+    const prevSyncCount = gatewaySyncCount;
+    const dir2 = mkdtempSync(join(tmpdir(), "dsh-catalog-err-"));
+    const bridge2 = new CloudWorkspaceBridge({
+      getSettings: () => ({ hubUrl: "http://hub.test:3100", userToken: "tok" }),
+      statePath: join(dir2, "state.json"),
+      fetchImpl: mockFetch,
+      disableAutoSync: true,
+    });
+    try {
+      const fallback = await bridge2.getCloudModelCatalog(cloudSessionId);
+      assert.equal(gatewaySyncCount, prevSyncCount);
+      assert.deepEqual(
+        fallback.groups[0]?.models.map((m) => m.id),
+        ["deepseek/deepseek-v4.1-flash-1017", "moonshot/kimi-k3"],
+      );
+    } finally {
+      bridge2.dispose();
+      rmSync(dir2, { recursive: true, force: true });
+    }
+  } finally {
+    offEvents();
+    bridge.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncFromHub aborts active feeds and disposes link when a sandbox transitions to terminated or paused", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-feed-cleanup-"));
+  const statePath = join(dir, "bridge-state.json");
+  let hubStatus: "running" | "terminated" | "paused" = "running";
+
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url === "http://hub.test:3100/api/sessions") {
+      return Response.json({
+        sessions: [
+          {
+            sessionId: "s_cleanup_1",
+            tenantId: "tenant-dev",
+            title: "Cleanup Test",
+            workspaceMode: "cloud",
+            workspaceId: "ws_c1",
+            status: hubStatus,
+            groupId: "s_cleanup_1",
+            createdAt: new Date().toISOString(),
+            lastActiveAt: new Date().toISOString(),
+          },
+        ],
+      });
+    }
+    if (url === "http://hub.test:3100/api/workspaces") {
+      return Response.json({ workspaces: [] });
+    }
+    if (url === "http://hub.test:3100/api/llm/providers") {
+      return Response.json({ providers: [], defaultSelection: null });
+    }
+    if (url === "http://hub.test:3100/sessions/s_cleanup_1/api/session/list") {
+      return Response.json({ type: "server-response", rpcId: "x", result: { ok: true, value: { items: [] } } });
+    }
+    return Response.json({});
+  };
+
+  const bridge = new CloudWorkspaceBridge({
+    getSettings: () => ({ hubUrl: "http://hub.test:3100", userToken: "tok" }),
+    statePath,
+    fetchImpl: mockFetch,
+    disableAutoSync: true,
+  });
+
+  let streamAborted = false;
+  let linkDisposed = false;
+  const link = bridge.getOrCreateLink("s_cleanup_1");
+  const origDispose = link.dispose.bind(link);
+  link.dispose = () => {
+    linkDisposed = true;
+    origDispose();
+  };
+  link.openStream = async (_ep, _p, _u, signal) => {
+    return (async function* () {
+      if (signal?.aborted) return;
+      await new Promise<void>((resolve) => {
+        signal?.addEventListener(
+          "abort",
+          () => {
+            streamAborted = true;
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    })();
+  };
+
+  try {
+    await bridge.syncFromHub({ force: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(streamAborted, false);
+    assert.equal(linkDisposed, false);
+
+    // Transition sandbox to terminated -> next syncFromHub MUST abort feeds and dispose link
+    hubStatus = "terminated";
+    await bridge.syncFromHub({ force: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(streamAborted, true);
+    assert.equal(linkDisposed, true);
+
+    // Re-activate then pause -> syncFromHub MUST also clean up feeds when paused
+    hubStatus = "running";
+    streamAborted = false;
+    linkDisposed = false;
+    const link2 = bridge.getOrCreateLink("s_cleanup_1");
+    const origDispose2 = link2.dispose.bind(link2);
+    link2.dispose = () => {
+      linkDisposed = true;
+      origDispose2();
+    };
+    link2.openStream = async (_ep, _p, _u, signal) => {
+      return (async function* () {
+        if (signal?.aborted) return;
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              streamAborted = true;
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      })();
+    };
+
+    await bridge.syncFromHub({ force: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(streamAborted, false);
+
+    hubStatus = "paused";
+    await bridge.syncFromHub({ force: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(streamAborted, true);
+    assert.equal(linkDisposed, true);
+  } finally {
+    bridge.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -28,19 +28,29 @@ DSH_PORT="${DSH_PORT:-3080}"
 POD_IP="$(hostname -i | awk '{print $1}')"
 POD_IP="${POD_IP:-127.0.0.1}"
 
-# Route all LLM traffic directly through Central Agent Gateway (agentgateway) when configured,
-# using ONLY the sandbox virtual key (ZERO plaintext upstream API keys ever enter the sandbox).
-# Falls back to Hub Credential Proxy when AGENT_GATEWAY_URL is unset.
-if [[ -n "${AGENT_GATEWAY_URL:-}" ]]; then
-  GW_BASE="${AGENT_GATEWAY_URL%/}"
-  GW_KEY="${AGENT_GATEWAY_API_KEY:-${SANDBOX_JWT}}"
+# Route all outbound AI/MCP/Memory/Filebase traffic through Layer-1 Outbound Egress Gateway (:8088).
+# In Phase 1, uses decoupled LLM project VK (`AGENT_GATEWAY_API_KEY`) & MCP user VK (`AGENT_GATEWAY_MCP_API_KEY`);
+# in Phase 2 Zero-Secret mode, only `SANDBOX_JWT` enters the sandbox and the gateway injects real credentials via forward_auth.
+GW_BASE="${EGRESS_GATEWAY_URL:-${AGENT_GATEWAY_URL:-}}"
+GW_BASE="${GW_BASE%/}"
+if [[ -n "${GW_BASE}" ]]; then
+  LLM_KEY="${AGENT_GATEWAY_API_KEY:-${SANDBOX_JWT}}"
+  MCP_KEY="${AGENT_GATEWAY_MCP_API_KEY:-${LLM_KEY}}"
+  export EGRESS_GATEWAY_URL="${GW_BASE}"
   export DEEPSEEK_BASE_URL="${GW_BASE}"
-  export DEEPSEEK_API_KEY="${GW_KEY}"
+  export DEEPSEEK_API_KEY="${LLM_KEY}"
   export ANTHROPIC_BASE_URL="${GW_BASE}"
-  export ANTHROPIC_API_KEY="${GW_KEY}"
+  export ANTHROPIC_API_KEY="${LLM_KEY}"
   export OPENAI_BASE_URL="${GW_BASE}/v1"
-  export OPENAI_API_KEY="${GW_KEY}"
+  export OPENAI_API_KEY="${LLM_KEY}"
+  export AGENT_GATEWAY_MCP_URL="${GW_BASE}/mcp"
+  export AGENT_GATEWAY_MCP_API_KEY="${MCP_KEY}"
+  export HUB_MEMORY_URL="${HUB_MEMORY_URL:-${GW_BASE}/memory}"
+  export HUB_MEMORY_TOKEN="${HUB_MEMORY_TOKEN:-${SANDBOX_JWT}}"
+  export DSH_FILEBASE_URL="${DSH_FILEBASE_URL:-${GW_BASE}/filebase}"
+  export DSH_SESSION_FILEBASE_TOKEN="${DSH_SESSION_FILEBASE_TOKEN:-${SANDBOX_JWT}}"
 else
+  # Legacy fallback when no egress gateway is configured
   export DEEPSEEK_BASE_URL="${HUB_INTERNAL_URL}/llm/deepseek/anthropic"
   export DEEPSEEK_API_KEY="${SANDBOX_JWT}"
   export ANTHROPIC_BASE_URL="${HUB_INTERNAL_URL}/llm/anthropic"

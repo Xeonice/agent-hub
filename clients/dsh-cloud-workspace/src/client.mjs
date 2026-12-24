@@ -17,7 +17,9 @@ export const inject = ["slots", "uiWorkspace"];
 
 const DEFAULT_CLOUD_WORKSPACE_ID = "cloud-ws-default";
 const CORDIS_ORIGINAL = Symbol.for("cordis.original");
-const CLOUD_CATALOG_TTL_MS = 12_000;
+const CLOUD_CATALOG_TTL_MS = 60_000;
+const CLOUD_CATALOG_ERROR_COOLDOWN_MS = 5_000;
+const CLOUD_CATALOG_REFRESH_DEBOUNCE_MS = 400;
 
 let hostClientCtx = null;
 let lastLocalWorkspaceId = null;
@@ -92,6 +94,9 @@ class CloudModelCatalogDirectory {
     this.generation = 0;
     this.inflight = undefined;
     this.lastLoadedAt = 0;
+    this.lastErrorAt = 0;
+    this.refreshTimer = null;
+    this.pendingRefresh = false;
   }
 
   reasoningFor(selection) {
@@ -112,6 +117,9 @@ class CloudModelCatalogDirectory {
       state.value !== null &&
       Date.now() - this.lastLoadedAt < CLOUD_CATALOG_TTL_MS;
     if (isFresh) return Promise.resolve(state.value);
+    if (state.status === "error" && Date.now() - this.lastErrorAt < CLOUD_CATALOG_ERROR_COOLDOWN_MS) {
+      return Promise.resolve(state.value);
+    }
     return this.load().catch(() => null);
   }
 
@@ -156,11 +164,13 @@ class CloudModelCatalogDirectory {
             }
           }
           this.lastLoadedAt = Date.now();
+          this.lastErrorAt = 0;
           this.store.set({ value: catalog, status: "ready", error: null });
         }
         return catalog;
       })
       .catch((error) => {
+        this.lastErrorAt = Date.now();
         if (generation === this.generation && !hadReadyValue) {
           this.store.update((draft) => {
             draft.status = "error";
@@ -170,8 +180,12 @@ class CloudModelCatalogDirectory {
         throw error;
       })
       .finally(() => {
-        if (generation === this.generation && this.inflight === operation) {
+        if (this.inflight === operation) {
           this.inflight = undefined;
+        }
+        if (generation === this.generation && this.pendingRefresh) {
+          this.pendingRefresh = false;
+          this.scheduleRefresh(CLOUD_CATALOG_REFRESH_DEBOUNCE_MS);
         }
       });
 
@@ -179,20 +193,44 @@ class CloudModelCatalogDirectory {
     return operation;
   }
 
-  refresh() {
-    this.generation += 1;
-    this.inflight = undefined;
-    this.lastLoadedAt = 0;
-    void this.load({ force: true }).catch(() => {});
+  scheduleRefresh(delayMs = CLOUD_CATALOG_REFRESH_DEBOUNCE_MS) {
+    if (this.refreshTimer !== null) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    const run = () => {
+      this.refreshTimer = null;
+      this.lastLoadedAt = 0;
+      void this.load({ force: true }).catch(() => {});
+    };
+    if (delayMs <= 0) {
+      run();
+    } else {
+      this.refreshTimer = setTimeout(run, delayMs);
+    }
+  }
+
+  refresh(options = {}) {
+    if (this.inflight !== undefined) {
+      this.pendingRefresh = true;
+      return;
+    }
+    this.scheduleRefresh(options && options.immediate ? 0 : CLOUD_CATALOG_REFRESH_DEBOUNCE_MS);
   }
 
   resetGeneration() {
+    if (this.refreshTimer !== null) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.pendingRefresh = false;
     this.reasoning.clear();
     this.generation += 1;
     this.inflight = undefined;
     this.lastLoadedAt = 0;
+    this.lastErrorAt = 0;
     this.store.set({ value: null, status: "idle", error: null });
-    void this.load({ force: true }).catch(() => {});
+    this.scheduleRefresh(100);
   }
 }
 
@@ -208,10 +246,10 @@ function getOrCreateCloudCatalog(sessionId) {
   return cat;
 }
 
-function refreshAllCloudCatalogs(targetHubSessionId) {
+function refreshAllCloudCatalogs(targetHubSessionId, options) {
   for (const [hubKey, cat] of cloudCatalogsByHub.entries()) {
     if (!targetHubSessionId || hubKey === targetHubSessionId || hubKey === "default") {
-      cat.refresh();
+      cat.refresh(options);
     }
   }
 }
@@ -617,7 +655,7 @@ function CloudQuickPopover({ anchorRect, onClose }) {
       const synced = res.sandboxSync?.synced ?? 0;
       setStatusMsg(`✅ 已加密同步本机授权 ${localId} 至云端并热生效（${synced} 个沙箱）`);
       setShowAuthForm(false);
-      refreshAllCloudCatalogs();
+      refreshAllCloudCatalogs(undefined, { immediate: true });
       await loadAll();
     } catch (err) {
       setStatusMsg("❌ " + (err instanceof Error ? err.message : String(err)));
@@ -650,7 +688,7 @@ function CloudQuickPopover({ anchorRect, onClose }) {
       const synced = res.sandboxSync?.synced ?? 0;
       setStatusMsg(`✅ 云端模型授权已加密保存并热生效（${synced} 个沙箱）`);
       setShowAuthForm(false);
-      refreshAllCloudCatalogs();
+      refreshAllCloudCatalogs(undefined, { immediate: true });
       await loadAll();
     } catch (err) {
       setStatusMsg("❌ " + (err instanceof Error ? err.message : String(err)));
@@ -747,7 +785,7 @@ function CloudQuickPopover({ anchorRect, onClose }) {
     try {
       const res = await apiPost("llm-sync-sandboxes", {});
       setStatusMsg(`✅ 已同步 ${res.gatewayModels ?? gwModels.length} 个网关模型到 ${res.synced ?? 0} 个运行中云端沙箱`);
-      refreshAllCloudCatalogs();
+      refreshAllCloudCatalogs(undefined, { immediate: true });
       await loadAll();
     } catch (err) {
       setStatusMsg("❌ " + (err instanceof Error ? err.message : String(err)));

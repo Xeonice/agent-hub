@@ -380,21 +380,21 @@ data:
   l3-genai-gateway.json: |
     {
       "uid": "agent-platform-l3-genai",
-      "title": "L3 · Central Agent Gateway & GenAI 成本延迟大盘",
-      "tags": ["agent-platform", "layer-3", "genai", "agentgateway"],
+      "title": "L3 · Bifrost AI & MCP Gateway 成本延迟大盘",
+      "tags": ["agent-platform", "layer-3", "genai", "bifrost", "mcp"],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "10s",
       "time": { "from": "now-1h", "to": "now" },
       "panels": [
         {
           "id": 1,
           "type": "stat",
-          "title": "Agent Gateway 状态",
+          "title": "Bifrost Gateway 状态",
           "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "expr": "up{job=\"agent-platform-agentgateway\"}", "refId": "A" }],
+          "targets": [{ "expr": "up{job=\"bifrost-gateway\"}", "refId": "A" }],
           "fieldConfig": {
             "defaults": {
               "mappings": [
@@ -409,7 +409,7 @@ data:
           "title": "活跃推理请求 (In-Flight)",
           "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "expr": "sum(agentgateway_requests_active) or vector(0)", "refId": "A" }],
+          "targets": [{ "expr": "sum(bifrost_active_requests) or vector(0)", "refId": "A" }],
           "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
         },
         {
@@ -418,7 +418,7 @@ data:
           "title": "累计推理成本 (USD)",
           "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "expr": "sum(agentgateway_gen_ai_client_cost_usd_total) or vector(0)", "refId": "A" }],
+          "targets": [{ "expr": "sum(bifrost_cost_total{model!=\"\"}) or vector(0)", "refId": "A" }],
           "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4, "color": { "mode": "fixed", "fixedColor": "purple" } } }
         },
         {
@@ -427,7 +427,7 @@ data:
           "title": "TTFT 首字延迟 P95",
           "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "refId": "A" }],
+          "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(bifrost_stream_first_token_latency_seconds_bucket[15m])))", "refId": "A" }],
           "fieldConfig": { "defaults": { "unit": "s", "noValue": "Idle", "color": { "mode": "fixed", "fixedColor": "orange" } } }
         },
         {
@@ -437,8 +437,8 @@ data:
           "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "histogram_quantile(0.50, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "legendFormat": "P50 {{`{{gen_ai_request_model}}`}}", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_to_first_token_bucket[15m])))", "legendFormat": "P95 {{`{{gen_ai_request_model}}`}}", "refId": "B" }
+            { "expr": "histogram_quantile(0.50, sum by (le, model) (rate(bifrost_stream_first_token_latency_seconds_bucket[15m])))", "legendFormat": "P50 {{`{{model}}`}}", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le, model) (rate(bifrost_stream_first_token_latency_seconds_bucket[15m])))", "legendFormat": "P95 {{`{{model}}`}}", "refId": "B" }
           ],
           "fieldConfig": { "defaults": { "unit": "s" } }
         },
@@ -449,19 +449,21 @@ data:
           "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "histogram_quantile(0.50, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_per_output_token_bucket[15m]))) * 1000", "legendFormat": "P50 {{`{{gen_ai_request_model}}`}}", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(agentgateway_gen_ai_server_time_per_output_token_bucket[15m]))) * 1000", "legendFormat": "P95 {{`{{gen_ai_request_model}}`}}", "refId": "B" }
+            { "expr": "histogram_quantile(0.50, sum by (le, model) (rate(bifrost_stream_inter_token_latency_seconds_bucket[15m]))) * 1000", "legendFormat": "P50 {{`{{model}}`}}", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le, model) (rate(bifrost_stream_inter_token_latency_seconds_bucket[15m]))) * 1000", "legendFormat": "P95 {{`{{model}}`}}", "refId": "B" }
           ],
           "fieldConfig": { "defaults": { "unit": "ms" } }
         },
         {
           "id": 7,
           "type": "timeseries",
-          "title": "Token 消耗量（按模型 & Input/Output/Cache 类型）",
+          "title": "Token 消耗量（按模型 & Input/Cache/Output）",
           "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "sum by (gen_ai_request_model, gen_ai_token_type) (agentgateway_gen_ai_client_token_usage_sum)", "legendFormat": "{{`{{gen_ai_request_model}}`}} ({{`{{gen_ai_token_type}}`}})", "refId": "A" }
+            { "expr": "sum by (model) (bifrost_input_tokens_total{model!=\"\"})", "legendFormat": "{{`{{model}}`}} (input)", "refId": "A" },
+            { "expr": "sum by (model) (bifrost_cache_read_input_tokens_total{model!=\"\"})", "legendFormat": "{{`{{model}}`}} (cache_read)", "refId": "B" },
+            { "expr": "sum by (model) (bifrost_output_tokens_total{model!=\"\"})", "legendFormat": "{{`{{model}}`}} (output)", "refId": "C" }
           ]
         },
         {
@@ -471,33 +473,55 @@ data:
           "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "sum by (gen_ai_system, gen_ai_request_model) (agentgateway_gen_ai_client_cost_usd_total)", "legendFormat": "{{`{{gen_ai_system}}`}} / {{`{{gen_ai_request_model}}`}}", "refId": "A" }
+            { "expr": "sum by (provider, model) (bifrost_cost_total{model!=\"\"})", "legendFormat": "{{`{{provider}}`}} / {{`{{model}}`}}", "refId": "A" }
           ],
           "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4 } }
         },
         {
           "id": 9,
           "type": "timeseries",
-          "title": "Agent Gateway 请求速率（按协议/上游/状态码）",
+          "title": "Bifrost Gateway 请求与错误速率（按供应商/模型）",
           "gridPos": { "x": 0, "y": 20, "w": 12, "h": 7 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "sum by (status, reason) (rate(agentgateway_requests_total[1m]))", "legendFormat": "HTTP {{`{{status}}`}} ({{`{{reason}}`}})", "refId": "A" },
-            { "expr": "sum(rate(agentgateway_requests_shed_total[1m]))", "legendFormat": "Shed / Rate-Limited", "refId": "B" }
+            { "expr": "sum by (provider, model) (rate(bifrost_upstream_requests_total{model!=\"\"}[1m]))", "legendFormat": "Req {{`{{provider}}`}}/{{`{{model}}`}}", "refId": "A" },
+            { "expr": "sum by (provider, status_code, error_type) (rate(bifrost_error_requests_total[1m]))", "legendFormat": "Err {{`{{provider}}`}} {{`{{status_code}}`}} ({{`{{error_type}}`}})", "refId": "B" }
           ],
           "fieldConfig": { "defaults": { "unit": "reqps" } }
         },
         {
           "id": 10,
           "type": "timeseries",
-          "title": "上游调用总延迟 P95 与 Hub LLM 代理限流",
+          "title": "上游延迟 P95 (s) 与网关内部开销 P95 (ms)",
           "gridPos": { "x": 12, "y": 20, "w": 12, "h": 7 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "targets": [
-            { "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_upstream_call_duration_seconds_bucket[5m])))", "legendFormat": "Upstream Call P95 (s)", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum by (le) (rate(agentgateway_request_duration_seconds_bucket[5m])))", "legendFormat": "Gateway Request P95 (s)", "refId": "B" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(bifrost_upstream_latency_seconds_bucket[5m])))", "legendFormat": "Upstream Latency P95 (s)", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le) (rate(bifrost_overhead_latency_microseconds_bucket[5m]))) / 1000", "legendFormat": "Bifrost Overhead P95 (ms)", "refId": "B" },
             { "expr": "agent_platform_llm_rate_limited_total", "legendFormat": "Hub 429 Rate Limited", "refId": "C" }
           ]
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "MCP 工具调用速率与 P95 耗时（按 Server / Tool）",
+          "gridPos": { "x": 0, "y": 27, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (mcp_client, mcp_tool_name) (rate(bifrost_mcp_client_operation_duration_seconds_count[5m]))", "legendFormat": "Rate {{`{{mcp_client}}`}}/{{`{{mcp_tool_name}}`}} (req/s)", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum by (le, mcp_client, mcp_tool_name) (rate(bifrost_mcp_client_operation_duration_seconds_bucket[5m])))", "legendFormat": "P95 {{`{{mcp_client}}`}}/{{`{{mcp_tool_name}}`}} (s)", "refId": "B" }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Provider Key 健康状态 (1=Healthy, 0=Unhealthy)",
+          "gridPos": { "x": 12, "y": 27, "w": 12, "h": 7 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "bifrost_provider_key_up", "legendFormat": "{{`{{provider}}`}} / {{`{{key_name}}`}}", "refId": "A" }
+          ],
+          "fieldConfig": { "defaults": { "min": 0, "max": 1 } }
         }
       ]
     }

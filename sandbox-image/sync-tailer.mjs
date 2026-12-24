@@ -5,20 +5,53 @@ import { join } from "node:path";
 
 /**
  * Lightweight zero-dependency background daemon running alongside `dsh web` inside the sandbox:
- * 1. Mirrors new JSONL session log lines to Hub `/internal/events` (idempotent monotonic seq).
- * 2. Snapshots `/workspace` as tar.gz to Hub `/internal/workspace/snapshot` (backed by MinIO/OSS)
+ * 1. Dynamically hot-reloads `SANDBOX_JWT` from `/run/dsh/session.env` whenever Hub refreshes credentials.
+ * 2. Mirrors new JSONL session log lines to Hub `/internal/events` (idempotent monotonic seq).
+ * 3. Snapshots `/workspace` as tar.gz to Hub `/internal/workspace/snapshot` (backed by MinIO/OSS)
  *    on explicit `/run/dsh/snapshot.trigger` OR debounced periodic changes.
  */
+const SESSION_ENV_FILE = "/run/dsh/session.env";
 const hubUrl = (process.env.HUB_INTERNAL_URL || "").replace(/\/+$/, "");
-const sandboxJwt = process.env.SANDBOX_JWT || "";
+const initialSandboxJwt = process.env.SANDBOX_JWT || "";
 const sessionId = process.env.DSH_SESSION_ID || "";
 const sessionsDir = join(process.env.DSH_HOME || "/root/.dsh", "sessions");
 const workspaceDir = process.env.WORKSPACE_DIR || "/workspace";
 const triggerFile = "/run/dsh/snapshot.trigger";
 const archivePath = "/tmp/workspace-snap.tar.gz";
 
-if (!hubUrl || !sandboxJwt || !sessionId) {
+if (!hubUrl || !initialSandboxJwt || !sessionId) {
   process.exit(0);
+}
+
+let cachedJwt = initialSandboxJwt;
+let cachedEnvMtime = 0;
+
+function readActiveSandboxJwt() {
+  try {
+    const st = statSync(SESSION_ENV_FILE);
+    if (st.mtimeMs === cachedEnvMtime) {
+      return cachedJwt;
+    }
+    const content = readFileSync(SESSION_ENV_FILE, "utf8");
+    for (const line of content.split(/\r?\n/)) {
+      const m = line.match(/^(?:export\s+)?SANDBOX_JWT=(.+)$/);
+      if (!m) continue;
+      let val = m[1].trim();
+      if (val.startsWith("'") && val.endsWith("'")) {
+        val = val.slice(1, -1).replace(/'\\''/g, "'");
+      } else if (val.startsWith('"') && val.endsWith('"')) {
+        val = val.slice(1, -1);
+      }
+      if (val) {
+        cachedJwt = val;
+        cachedEnvMtime = st.mtimeMs;
+        break;
+      }
+    }
+  } catch {
+    // Non-fatal: keep last known JWT
+  }
+  return cachedJwt;
 }
 
 const fileOffsets = new Map();
@@ -80,11 +113,12 @@ async function uploadWorkspaceSnapshot(force = false) {
       ".",
     ]);
     const buf = readFileSync(archivePath);
+    const jwt = readActiveSandboxJwt();
     const res = await fetch(`${hubUrl}/internal/workspace/snapshot`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/gzip",
-        Authorization: `Bearer ${sandboxJwt}`,
+        Authorization: `Bearer ${jwt}`,
       },
       body: buf,
     });
@@ -143,11 +177,12 @@ async function pollEvents() {
   if (events.length === 0) return;
 
   try {
+    const jwt = readActiveSandboxJwt();
     await fetch(`${hubUrl}/internal/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${sandboxJwt}`,
+        Authorization: `Bearer ${jwt}`,
       },
       body: JSON.stringify({ sessionId, events }),
     });

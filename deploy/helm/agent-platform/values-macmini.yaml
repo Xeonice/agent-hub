@@ -17,6 +17,12 @@ minio:
   secretKey: minioadmin
   storageSize: 4Gi
 
+redis:
+  enabled: true
+  externalUrl: ""
+  image: redis:7-alpine
+  maxMemory: 64mb
+
 hub:
   enabled: true
   replicaCount: 1
@@ -46,6 +52,11 @@ hub:
     workspaceS3Region: us-east-1
     workspaceS3Bucket: agent-workspaces
     workspaceS3ForcePathStyle: "true"
+    cpAuthMode: dual
+    cpInternalUrl: ""
+    cpPublicUrl: ""
+    egressGatewayInternalUrl: http://192.168.5.2:8088
+    zeroSecretSandbox: "false"
     agentGatewayPublicUrl: http://127.0.0.1:8088
     agentGatewayUiPublicUrl: http://127.0.0.1:15000/ui
     grafanaPublicUrl: http://127.0.0.1:3000

@@ -279,7 +279,9 @@ export function attachTypertGatewayBridge(
         !result.ok &&
         result.error.code === "session/model-unavailable"
       ) {
-        const synced = await bridge.triggerSandboxAgentGatewaySync(cloudSession.hubSessionId, signal);
+        const synced = await bridge.triggerSandboxAgentGatewaySync(cloudSession.hubSessionId, signal, {
+          force: true,
+        });
         if (synced) {
           return link.rpc(endpoint, payload, signal);
         }

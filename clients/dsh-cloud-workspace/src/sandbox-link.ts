@@ -570,23 +570,50 @@ export class CloudSandboxLink {
     signal?: AbortSignal,
     options?: { raw?: boolean },
   ): Promise<AsyncIterable<unknown>> {
-    const ws = await this.ensureSocket();
     const streamId = `cs-${this.nextStreamSeq++}`;
-    const channel = createStreamChannel();
-    this.streams.set(streamId, channel);
-
     const outPayload = options?.raw
       ? payload
       : rewriteOutboundForSandbox(payload, this.hubSessionId);
+    const openFrame = JSON.stringify({
+      type: "open",
+      streamId,
+      endpoint,
+      payload: outPayload,
+    });
 
-    ws.send(
-      JSON.stringify({
-        type: "open",
-        streamId,
-        endpoint,
-        payload: outPayload,
-      }),
-    );
+    let ws!: WebSocket;
+    let channel!: ReturnType<typeof createStreamChannel>;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const candidate = await this.ensureSocket();
+        if (candidate.readyState !== WebSocket.OPEN) {
+          throw new Error(`WebSocket not open (readyState=${candidate.readyState})`);
+        }
+        const ch = createStreamChannel();
+        this.streams.set(streamId, ch);
+        candidate.send(openFrame);
+        ws = candidate;
+        channel = ch;
+        break;
+      } catch (err) {
+        this.streams.delete(streamId);
+        const canRetry = attempt === 0 && !this.disposed && !signal?.aborted;
+        if (!canRetry) {
+          throw err;
+        }
+        if (this.ws) {
+          const stale = this.ws;
+          this.ws = null;
+          this.remoteEventClientId = null;
+          try {
+            stale.close();
+          } catch {
+            // ignore
+          }
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
 
     // Forward client->sandbox uplink items (e.g. PTY keystrokes for terminal/attach)
     if (uplink) {

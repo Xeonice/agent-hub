@@ -10,6 +10,11 @@ minio:
   # Use managed Alibaba Cloud OSS S3-compatible endpoint in production
   enabled: false
 
+redis:
+  # Use managed Alibaba Cloud Tair / Redis (or set enabled: true for lightweight in-cluster Redis)
+  enabled: false
+  externalUrl: ""
+
 hub:
   enabled: true
   replicaCount: 2
@@ -38,6 +43,11 @@ hub:
     workspaceS3Region: oss-cn-hangzhou
     workspaceS3Bucket: agent-platform-workspaces
     workspaceS3ForcePathStyle: "false"
+    cpAuthMode: jwks
+    cpInternalUrl: http://control-plane.default.svc.cluster.local:8400
+    cpPublicUrl: https://cp.your-domain.com
+    egressGatewayInternalUrl: http://agent-gateway.agent-gateway.svc.cluster.local:8088
+    zeroSecretSandbox: "true"
     agentGatewayPublicUrl: https://gateway.your-domain.com
     agentGatewayUiPublicUrl: https://gateway-ui.your-domain.com/ui
   resources:
